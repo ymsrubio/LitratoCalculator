@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, afterEach } from 'vitest';
 import {
   STORAGE_KEY,
   defaultState,
@@ -216,5 +216,41 @@ describe('getBrowserStorage', () => {
     // These tests run in Node, where `localStorage` is absent — the same shape of
     // failure a browser presents when storage is blocked outright.
     expect(getBrowserStorage()).toBeNull();
+  });
+});
+
+describe('when merely reading localStorage throws, as in a Safari private window', () => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+
+  afterEach(() => {
+    if (original) Object.defineProperty(globalThis, 'localStorage', original);
+    else delete (globalThis as { localStorage?: unknown }).localStorage;
+  });
+
+  function blockStorageAccess() {
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      get() {
+        throw new DOMException('The operation is insecure.', 'SecurityError');
+      }
+    });
+  }
+
+  it('loads the shipped defaults', () => {
+    blockStorageAccess();
+
+    expect(loadState()).toEqual(defaultState());
+  });
+
+  it('reports a refused save instead of throwing', () => {
+    blockStorageAccess();
+
+    expect(saveState(defaultState())).toBe(false);
+  });
+
+  it('clears without throwing', () => {
+    blockStorageAccess();
+
+    expect(() => clearState()).not.toThrow();
   });
 });

@@ -2,10 +2,10 @@ import { NotebookText } from 'lucide-react';
 
 /**
  * Honest placeholder for the Ledger (CONTEXT.md § Ledger): the chronological
- * history of a user's Jobs and Business Costs, with profit totalled by month. There is no account system
- * yet (that's issue #16 and friends), so this explains what will appear here
- * and why it needs an Account, rather than showing a blank page or faking a
- * preview of data that doesn't exist.
+ * history of a user's Jobs and Business Costs, with profit totalled by month.
+ * There is no account system yet (that's issue #16 and friends), so this
+ * explains what will appear here and why it needs an Account, rather than
+ * showing a blank page or faking a preview of data that doesn't exist.
  */
 function Ledger() {
   return (
