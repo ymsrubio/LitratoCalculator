@@ -76,11 +76,6 @@ function Account({ auth }: { auth: Auth }) {
             so there's nothing to sign in to yet. The Calculator keeps working
             fully without an account.
           </p>
-          <p className="placeholder-body placeholder-note account-setup-hint">
-            {state.reason === 'missing'
-              ? 'For whoever set up the app: VITE_NEON_AUTH_URL is not set. See docs/provisioning.md.'
-              : "For whoever set up the app: VITE_NEON_AUTH_URL isn't a valid https address. See docs/provisioning.md."}
-          </p>
         </>
       )}
     </section>

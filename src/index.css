@@ -1077,7 +1077,3 @@ body.is-exporting-active .trash-btn,
   font-weight: 600;
 }
 
-.account-setup-hint {
-  font-size: var(--text-xs);
-  overflow-wrap: anywhere;
-}
