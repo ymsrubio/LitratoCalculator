@@ -28,8 +28,19 @@ value, pressing Enter at a prompt keeps the current one.
 Background: `docs/adr/0001-neon-postgres-with-rls.md` (why Neon Postgres +
 RLS) and `docs/adr/0002-neon-auth-google-only.md` (why Neon Auth, why
 Google-only). This script provisions the accounts those ADRs assume exist;
-it doesn't change how the app reads them — as of this ticket, `src/App.tsx`
-doesn't consume any of these variables yet. That's later work.
+the app reads only the `VITE_`-prefixed ones. `VITE_NEON_AUTH_URL` drives
+Google sign-in on the Account tab (`src/lib/auth.ts`); when it is missing, the
+Account screen says sign-in isn't set up and the Calculator works as before.
+
+## Two settings outside `.env.local`
+
+- **Trusted domains.** Neon Auth refuses sign-in from any address not on
+  Auth → Configuration → Domains, with `INVALID_ORIGIN`. localhost is allowed
+  by default. Add `https://litrato-calculator.vercel.app` once, and each Vercel
+  preview URL you want to sign in on (Neon rejects `*.vercel.app` patterns).
+- **Vercel.** Vite inlines `VITE_` values at build time, so the deployed site
+  only has sign-in if `VITE_NEON_AUTH_URL` is set in the Vercel project's
+  environment variables (Production and Preview) before the build runs.
 
 ## Where each value comes from, for rotation
 
@@ -38,12 +49,10 @@ doesn't consume any of these variables yet. That's later work.
 | `DATABASE_URL` | Neon console → project → Connection Details | Neon console → reset password on the role, then re-run the wizard's Stage 1 (it'll offer to keep the project, just paste the new string) |
 | `NEON_PROJECT_ID` | Neon console → project settings, or the console URL | Doesn't rotate — identifies the project itself |
 | `VITE_NEON_DATA_API_URL` | Neon console → project → Data API settings | Stable once the project exists; re-copy if Neon ever changes the endpoint |
-| `VITE_NEON_AUTH_PROJECT_ID` | Neon console → Auth tab | Doesn't rotate — identifies the Neon Auth instance |
-| `VITE_NEON_AUTH_PUBLISHABLE_KEY` | Neon console → Auth tab | Public by design; only rotate if Neon adds a rotation control (currently no known self-serve rotation) |
-| `NEON_AUTH_SECRET_KEY` | Neon console → Auth tab (if shown; optional, not currently read by app code) | Neon console, if/when a rotation control exists |
+| `VITE_NEON_AUTH_URL` | Neon console → Settings → Better Auth → Project Info | Stable per branch; re-copy only if you move Neon Auth to another branch or project. Public by design, since it is a URL and not a key |
 | `GOOGLE_OAUTH_CLIENT_ID` | Google Cloud console → APIs & Services → Credentials | Doesn't rotate on its own — create a new OAuth client to replace it |
 | `GOOGLE_OAUTH_CLIENT_SECRET` | Google Cloud console → APIs & Services → Credentials | Google Cloud console → the OAuth client → "Add secret" / reset, then update Neon Auth's Google provider config and re-run the wizard's Stage 4 |
-| `GOOGLE_OAUTH_REDIRECT_URI_LOCAL` / `GOOGLE_OAUTH_REDIRECT_URI_PROD` | Shown by Neon's "enable Google sign-in" screen; registered on the Google OAuth client | Re-check both dashboards if either one ever changes its callback URL format |
+| `GOOGLE_OAUTH_REDIRECT_URI_LOCAL` / `GOOGLE_OAUTH_REDIRECT_URI_PROD` | Derived by the wizard as `<VITE_NEON_AUTH_URL>/callback/google`; registered on the Google OAuth client. Google returns to Neon, not to the app, so both hold the same value | Changes only if `VITE_NEON_AUTH_URL` does; update the Google client to match |
 
 If a credential in this table is compromised: rotate it at its source
 (the row's "Rotate by" column), then re-run `./scripts/provision.sh` and

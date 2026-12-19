@@ -3,8 +3,24 @@ import react, { reactCompilerPreset } from '@vitejs/plugin-react'
 import babel from '@rolldown/plugin-babel'
 import { VitePWA } from 'vite-plugin-pwa'
 
+// The Neon Auth SDK's lazy chunk gets a fixed name prefix so the service
+// worker can leave it out of the precache below. src/lib/auth.ts imports it
+// only when VITE_NEON_AUTH_URL is set, so a build with sign-in switched off
+// must not make every install download it.
+const NEON_AUTH_CHUNK = 'neon-auth'
+
 // https://vite.dev/config/
 export default defineConfig({
+  build: {
+    rolldownOptions: {
+      output: {
+        chunkFileNames: (chunk) =>
+          chunk.moduleIds.some((id) => id.includes('/node_modules/@neon/auth/'))
+            ? `assets/${NEON_AUTH_CHUNK}-[hash].js`
+            : 'assets/[name]-[hash].js',
+      },
+    },
+  },
   plugins: [
     react(),
     babel({ presets: [reactCompilerPreset()] }),
@@ -47,6 +63,9 @@ export default defineConfig({
       workbox: {
         // Precache the whole app shell so it opens with no network at all.
         globPatterns: ['**/*.{js,css,html,svg,png,ico,woff,woff2}'],
+        // ...except the sign-in SDK, fetched at runtime only when sign-in is
+        // configured (it needs the network to sign in anyway).
+        globIgnores: [`**/assets/${NEON_AUTH_CHUNK}-*.js`],
         skipWaiting: true,
         clientsClaim: true,
         // index.html pulls Outfit from Google Fonts, which is cross-origin and

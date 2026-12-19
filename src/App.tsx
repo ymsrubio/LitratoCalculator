@@ -1,4 +1,5 @@
 import { useRoute } from './hooks/useRoute';
+import { useAuth } from './hooks/useAuth';
 import Calculator from './components/Calculator';
 import Ledger from './components/Ledger';
 import Account from './components/Account';
@@ -15,11 +16,12 @@ import BottomNav from './components/BottomNav';
  * Ledger or Account and back (issue #14's acceptance criterion) without
  * lifting its ~20 pieces of state out of the component — persisting those
  * values across a page reload is src/lib/persistence.ts (issue #12).
- * Ledger and Account hold no state of their own, so they mount and unmount
- * freely as the user navigates to and away from them.
+ * Auth state lives here (src/hooks/useAuth.ts), so Ledger and Account hold
+ * none of their own and mount and unmount freely as the user navigates.
  */
 function App() {
   const [route, navigate] = useRoute();
+  const auth = useAuth();
 
   return (
     <div className="app-shell">
@@ -34,7 +36,7 @@ function App() {
         )}
         {route === 'account' && (
           <div className="route-view">
-            <Account />
+            <Account auth={auth} />
           </div>
         )}
       </main>

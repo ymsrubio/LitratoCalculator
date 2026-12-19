@@ -44,3 +44,12 @@ provider, and while OAuth links can often be rematched by email address, passwor
 hashes generally cannot be exported. In practice, changing this decision later
 means asking every existing user to sign up again. It should be treated as
 effectively permanent once real users exist.
+
+**Known risk: iPhone sessions.** Neon Auth keeps the session in a cookie on its
+own host (`*.neonauth.*.aws.neon.tech`), which is a different site from the
+app. Safari blocks cookies set by other sites, so on an iPhone a user may be
+signed out after a reload. Neon's docs don't cover this case, and it has not
+been tested. The first user signs in on Chrome for Android, so this does not
+block launch. Test on a real iPhone before an iPhone user relies on staying
+signed in. Any workaround, such as serving auth from the app's own domain,
+needs its own decision here.

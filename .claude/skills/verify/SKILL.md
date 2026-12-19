@@ -1,6 +1,6 @@
 ---
 name: verify
-description: Prove a LitratoCalculator change works in the running app, not just in tests. Drives the real Vite app in headless Chrome the way the studio owner uses it (Modes, steppers, Misc Fee and Revenue rows, Net Profit / Total Expenses / Break-Even readouts, Copy Text, Save Image, Reset, autosave, bottom navigation, PWA install and offline, 320px phones) and drives scripts/provision.sh in tmux. Use after any UI, calculation, routing, PWA, or provisioning change, or when asked to run, screenshot, or click through the app.
+description: Prove a LitratoCalculator change works in the running app, not just in tests. Drives the real Vite app in headless Chrome the way the studio owner uses it (Modes, steppers, Misc Fee and Revenue rows, Net Profit / Total Expenses / Break-Even readouts, Copy Text, Save Image, Reset, autosave, bottom navigation, the Account screen and Google sign-in states, PWA install and offline, 320px phones) and drives scripts/provision.sh in tmux. Use after any UI, calculation, routing, PWA, or provisioning change, or when asked to run, screenshot, or click through the app.
 ---
 
 # Verify LitratoCalculator
@@ -23,7 +23,7 @@ That runs every journey. To run some of them:
 node .claude/skills/verify/scripts/verify.mjs --only modes,line-items
 ```
 
-Journey ids: `modes`, `steppers`, `line-items`, `actions`, `navigation`, `autosave`, `pwa`, `mobile-320`, `provisioning`.
+Journey ids: `modes`, `steppers`, `line-items`, `actions`, `navigation`, `account`, `autosave`, `pwa`, `mobile-320`, `provisioning`.
 
 The flags are as follows.
 
@@ -76,7 +76,7 @@ The proof standards are these.
 - Drive the user path. Never call React setters, never write inputs with JavaScript, and never seed localStorage except in the corrupt-storage step that exists to test it.
 - Check the action and the resulting state. Every assertion prints its observed value, so a pass carries its own evidence.
 - Check side effects next to the screen: clipboard contents, the PNG's bytes and height, localStorage after a reload, and the provisioning env file.
-- Stub only at real production boundaries. The OS share sheet (`navigator.share`) is stubbed to capture the file the app hands over. The provisioning wizard's `open` command is shimmed, and its `ENV_FILE` points into the evidence folder. Nothing else is stubbed.
+- Stub only at real production boundaries. The OS share sheet (`navigator.share`) is stubbed to capture the file the app hands over. The provisioning wizard's `open` command is shimmed, and its `ENV_FILE` points into the evidence folder. The `account` journey points `VITE_NEON_AUTH_URL` at a closed port so the real SDK fails at the network. Nothing else is stubbed.
 - When a journey fails on a real app defect, leave it failing and report it. Never weaken an assertion to get a pass.
 
 ## Cleanup
@@ -101,4 +101,4 @@ Two runs can share a machine. Each gets a free port, its own Chrome profile, its
 - This harness cannot test a real install prompt, a real home-screen launch, or iOS Safari. `pwa` checks what Chrome itself reports: the manifest, `Page.getInstallabilityErrors`, the service worker taking control, and an offline reload.
 - The phone share sheet is stubbed. The harness proves the app produces and hands over a full-length PNG, not what the OS does with it.
 - `provisioning` proves the wizard's flow, its env-file writes, hidden secret input, and that a re-run is idempotent. The Neon and Google console steps are human-only by design (`docs/provisioning.md`) and are not exercised.
-- Google sign-in and the Neon Data API are not wired into the app yet, so there is nothing to drive. Add a feature file when they ship.
+- `account` proves the unconfigured, signed-out, unreachable and failed-sign-in states. The real Google round trip and the signed-in view need Yuan's Neon Auth and a Google account, so they are proved by hand (`features/account.md`). The Neon Data API is not wired in yet.
