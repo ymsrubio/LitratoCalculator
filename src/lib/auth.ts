@@ -30,6 +30,11 @@ export interface AuthClient {
   currentAccount(): Promise<Account | null>;
   signInWithGoogle(returnTo: string): Promise<void>;
   signOut(): Promise<void>;
+  /**
+   * The signed-in user's JWT for the Data API, or null when nobody is signed
+   * in. Neon Auth caches it and fetches a fresh one when it expires.
+   */
+  token(): Promise<string | null>;
 }
 
 export function readAuthConfig(raw: string | undefined): AuthConfig {
@@ -80,9 +85,15 @@ export function takeReturnError(href: string): { failed: boolean; cleanHref: str
 }
 
 export function connectAuth(url: string): AuthClient {
-  const client = import('@neon/auth').then(({ createAuthClient }) => createAuthClient(url));
+  // createInternalNeonAuth is what createAuthClient wraps: its `adapter` is
+  // exactly createAuthClient's return value, and it also exposes the JWT.
+  const neon = import('@neon/auth').then(({ createInternalNeonAuth }) => createInternalNeonAuth(url));
+  const client = neon.then((auth) => auth.adapter);
 
   return {
+    async token() {
+      return (await neon).getJWTToken();
+    },
     async currentAccount() {
       const { data, error } = await (await client).getSession();
       if (error) throw new Error(error.message ?? 'getSession failed');

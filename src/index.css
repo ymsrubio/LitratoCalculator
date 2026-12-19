@@ -1093,3 +1093,158 @@ body.is-exporting-active .trash-btn,
   font-weight: 600;
 }
 
+
+/* Save as Quote (issue #17). Shown only when Quotes can work, as a full-width
+   secondary action above the three report actions: Copy Text stays the one
+   primary button (design.md § Component rules). */
+.save-quote-btn {
+  grid-column: 1 / -1;
+}
+
+.save-quote-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.is-profit {
+  color: var(--profit);
+}
+
+.is-loss {
+  color: var(--loss);
+}
+
+.quote-sheet {
+  width: min(420px, calc(100vw - 2 * var(--space-4)));
+  max-height: calc(100svh - 2 * var(--space-4));
+  margin: auto;
+  padding: 0;
+  border: none;
+  border-radius: 16px;
+  background: var(--surface-card);
+  color: var(--text-primary);
+  box-shadow: 0 12px 40px var(--shadow);
+  font-family: var(--font-sans);
+}
+
+.quote-sheet::backdrop {
+  background: color-mix(in srgb, var(--text-primary) 45%, transparent);
+}
+
+.quote-sheet-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-5) var(--space-4);
+}
+
+.quote-sheet-title {
+  font-size: var(--text-lg);
+  font-weight: 700;
+}
+
+.quote-sheet-summary,
+.quote-sheet-text {
+  font-size: var(--text-base);
+  color: var(--text-muted);
+  line-height: 1.5;
+}
+
+.quote-sheet-summary strong {
+  font-weight: 700;
+}
+
+.quote-sheet-problem {
+  padding: var(--space-2) var(--space-3);
+  border: 1.5px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--text-primary);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  text-align: left;
+}
+
+.quote-sheet .form-btn-save:disabled,
+.quote-sheet .form-btn-cancel:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+/* The Ledger's Upcoming section (issue #17). */
+.upcoming {
+  width: 100%;
+  max-width: 480px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  text-align: left;
+}
+
+.upcoming-title {
+  font-size: var(--text-lg);
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.upcoming-note {
+  font-size: var(--text-base);
+  color: var(--text-muted);
+  line-height: 1.5;
+}
+
+.upcoming-failed {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.upcoming-retry {
+  min-height: 44px;
+}
+
+.upcoming-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.upcoming-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  background: var(--surface-card);
+  border: 1.5px solid var(--border);
+  border-radius: 14px;
+  box-shadow: 0 4px 14px var(--shadow);
+}
+
+.upcoming-item-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.upcoming-item-name {
+  font-size: var(--text-base);
+  font-weight: 700;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.upcoming-item-meta {
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.upcoming-item-profit {
+  flex-shrink: 0;
+  font-size: var(--text-lg);
+  font-weight: 700;
+}
