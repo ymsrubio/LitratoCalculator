@@ -92,7 +92,14 @@ revenue scales with volume sold rather than being agreed in advance.
 
 The no-account surface: enter numbers, see profit immediately. It is the app's
 front door and must stay fully usable without signing in. Signed out, it saves
-nothing; signed in, an exploration may be kept as a **Quote**.
+no record; signed in, an exploration may be kept as a **Quote**.
+
+Saving no record is not the same as forgetting. Signed in or out, the Calculator
+keeps the in-progress numbers on the device as a draft, so closing the tab does
+not throw the work away. A draft is not a **Quote** or a **Job**: it belongs to
+one browser, it does not survive a cleared cache, and no other device can see it
+(ADR-0003 calls these on-device drafts). An exploration only becomes a record
+when it is saved as a Quote or a Job.
 
 ## Relationships
 

@@ -14,7 +14,7 @@ import BottomNav from './components/BottomNav';
  * and remounted. That's what makes its in-progress values survive a trip to
  * Ledger or Account and back (issue #14's acceptance criterion) without
  * lifting its ~20 pieces of state out of the component — persisting those
- * values across a page reload is the separate, not-yet-built issue #12.
+ * values across a page reload is src/lib/persistence.ts (issue #12).
  * Ledger and Account hold no state of their own, so they mount and unmount
  * freely as the user navigates to and away from them.
  */
