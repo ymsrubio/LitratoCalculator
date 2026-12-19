@@ -31,15 +31,18 @@ Google-only). This script provisions the accounts those ADRs assume exist;
 the app reads only the `VITE_`-prefixed ones. `VITE_NEON_AUTH_URL` drives
 Google sign-in on the Account tab (`src/lib/auth.ts`); when it is missing, the
 Account screen says sign-in isn't set up and the Calculator works as before.
+Saving Quotes also needs `VITE_NEON_DATA_API_URL` (`src/lib/repository.ts`); with
+either value missing, no Save button or Upcoming list appears.
 
-## Two settings outside `.env.local`
+## Settings outside `.env.local`
 
 - **Trusted domains.** Neon Auth refuses sign-in from any address not on
   Auth → Configuration → Domains, with `INVALID_ORIGIN`. localhost is allowed
   by default. Add `https://litrato-calculator.vercel.app` once, and each Vercel
   preview URL you want to sign in on (Neon rejects `*.vercel.app` patterns).
 - **Vercel.** Vite inlines `VITE_` values at build time, so the deployed site
-  only has sign-in if `VITE_NEON_AUTH_URL` is set in the Vercel project's
+  only has sign-in if `VITE_NEON_AUTH_URL` is set, and Quotes only if
+  `VITE_NEON_DATA_API_URL` is set too, in the Vercel project's
   environment variables (Production and Preview) before the build runs.
 
 ## Where each value comes from, for rotation
@@ -65,3 +68,25 @@ through the replacement and writes the new value.
 `.env.example` lists every variable name with no real value and *is*
 committed — keep it in sync whenever `scripts/provision.sh` adds or renames
 a variable.
+
+## Applying the database schema
+
+The tables and their Row-Level Security policies are SQL files in
+`db/migrations/`, applied in order by a human with `DATABASE_URL`. Nothing
+applies them automatically, and no agent should run them against the real
+project.
+
+1. Turn on the Data API first (wizard Stage 2). It installs `pg_session_jwt`,
+   which provides `auth.user_id()`, and creates the `authenticated` role the
+   policies are written for. With Neon Auth on the same branch, the Data API
+   accepts Neon Auth's JWTs.
+2. Apply each file once, in order:
+
+   ```
+   psql "$DATABASE_URL" -f db/migrations/0001_quotes.sql
+   ```
+
+3. Check isolation by hand once: sign in with two Google accounts, save a
+   Quote on each, and confirm each sees only its own under Ledger → Upcoming.
+   `npm test` proves the same policies on a local Postgres
+   (`db/quotes-rls.test.ts`), not on Neon itself.

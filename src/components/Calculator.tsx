@@ -10,6 +10,8 @@ import {
 
 import { calculate, type CalculationInputs, type LineItem, type Mode } from '../lib/calculate';
 import { clearState, defaultState, loadState, saveState } from '../lib/persistence';
+import type { Quotes } from '../hooks/useQuotes';
+import SaveQuote from './SaveQuote';
 
 /**
  * How long typing has to pause before the calculation is written to storage.
@@ -28,8 +30,11 @@ export type CustomRevenueItem = LineItem;
  * navigating to Ledger or Account) so its in-progress values survive a trip
  * to another destination and back, per issue #14 — persisting them across
  * page reloads is a separate ticket (#12).
+ *
+ * When Quotes can work (`quotes` is not null), the actions bar also offers
+ * Save as Quote (issue #17); otherwise the Calculator is exactly as it was.
  */
-function Calculator() {
+function Calculator({ quotes }: { quotes: Quotes | null }) {
   const appCardRef = useRef<HTMLDivElement>(null);
 
   // Fixed currency symbol (Philippine Peso only)
@@ -1407,6 +1412,15 @@ ${miscText}
 
       {/* Bottom Action Bar */}
       <footer className="actions-bar">
+        {quotes && (
+          <SaveQuote
+            quotes={quotes}
+            inputs={inputs}
+            figures={result}
+            formatMoney={formatVal}
+            onSaved={(name) => triggerToast(`Saved Quote: ${name}`)}
+          />
+        )}
         <button type="button" className="action-btn btn-primary" onClick={copyReportToClipboard}>
           <Copy size={18} />
           <span>Copy Text</span>

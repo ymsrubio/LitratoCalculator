@@ -26,7 +26,7 @@ function WhatSigningInUnlocks() {
 }
 
 /** The Account screen (CONTEXT.md § Account), one view per AuthState. */
-function Account({ auth }: { auth: Auth }) {
+function Account({ auth, quotesAvailable }: { auth: Auth; quotesAvailable: boolean }) {
   const { state } = auth;
 
   return (
@@ -44,8 +44,9 @@ function Account({ auth }: { auth: Auth }) {
             <p className="account-email">{state.account.email}</p>
           </div>
           <p className="placeholder-body">
-            Saving Quotes and Jobs to your Account is coming in the next
-            update. Your calculation stays on this phone as it does now.
+            {quotesAvailable
+              ? 'Tap Save as Quote in the Calculator to keep a calculation for an upcoming event. Your Quotes are listed in the Ledger, under Upcoming.'
+              : 'Saving Quotes and Jobs to your Account is coming in the next update. Your calculation stays on this phone as it does now.'}
           </p>
           <Problem problem={state.problem} />
           <button type="button" className="action-btn btn-secondary account-button" onClick={auth.signOut}>

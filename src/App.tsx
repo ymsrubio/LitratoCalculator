@@ -1,5 +1,6 @@
 import { useRoute } from './hooks/useRoute';
 import { useAuth } from './hooks/useAuth';
+import { useQuotes } from './hooks/useQuotes';
 import Calculator from './components/Calculator';
 import Ledger from './components/Ledger';
 import Account from './components/Account';
@@ -18,25 +19,28 @@ import BottomNav from './components/BottomNav';
  * values across a page reload is src/lib/persistence.ts (issue #12).
  * Auth state lives here (src/hooks/useAuth.ts), so Ledger and Account hold
  * none of their own and mount and unmount freely as the user navigates.
+ * Quotes (src/hooks/useQuotes.ts) are derived from that same auth state and
+ * are null whenever they can't work, which hides every piece of Quote UI.
  */
 function App() {
   const [route, navigate] = useRoute();
   const auth = useAuth();
+  const quotes = useQuotes(auth);
 
   return (
     <div className="app-shell">
       <main className="route-content">
         <div className="route-view" hidden={route !== 'calculator'}>
-          <Calculator />
+          <Calculator quotes={quotes} />
         </div>
         {route === 'ledger' && (
           <div className="route-view">
-            <Ledger />
+            <Ledger quotes={quotes} />
           </div>
         )}
         {route === 'account' && (
           <div className="route-view">
-            <Account auth={auth} />
+            <Account auth={auth} quotesAvailable={quotes !== null} />
           </div>
         )}
       </main>

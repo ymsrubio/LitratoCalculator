@@ -7,6 +7,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync, readdirSync } from 
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { launchChrome, openPage, sleep } from './cdp.mjs';
+import { startFakeNeon, FAKE_JWT } from './fake-neon.mjs';
 
 const SKILL_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const REPO = resolve(SKILL_DIR, '../../..');
@@ -119,9 +120,15 @@ const started = [];
 // process env priority over .env.local, so a variant ignores Yuan's real
 // config without reading or touching it.
 const DEV_VARIANTS = {
-  'dev-auth-unconfigured': { VITE_NEON_AUTH_URL: '' },
-  'dev-auth-unreachable': async () => ({ VITE_NEON_AUTH_URL: `http://127.0.0.1:${await freePort()}/neondb/auth` }),
+  'dev-auth-unconfigured': { VITE_NEON_AUTH_URL: '', VITE_NEON_DATA_API_URL: '' },
+  'dev-auth-unreachable': async () => ({ VITE_NEON_AUTH_URL: `http://127.0.0.1:${await freePort()}/neondb/auth`, VITE_NEON_DATA_API_URL: '' }),
+  // The quotes journey runs the real SDK and app against fake-neon.mjs.
+  'dev-quotes-signed-out': async () => ({ VITE_NEON_AUTH_URL: `${(await fakeNeon()).base}/signed-out/auth`, VITE_NEON_DATA_API_URL: `${(await fakeNeon()).base}/db` }),
+  'dev-quotes-signed-in': async () => ({ VITE_NEON_AUTH_URL: `${(await fakeNeon()).base}/signed-in/auth`, VITE_NEON_DATA_API_URL: `${(await fakeNeon()).base}/db` }),
+  'dev-quotes-no-data-api': async () => ({ VITE_NEON_AUTH_URL: `${(await fakeNeon()).base}/signed-in/auth`, VITE_NEON_DATA_API_URL: '' }),
 };
+let fakeNeonServer;
+const fakeNeon = () => (fakeNeonServer ??= startFakeNeon());
 
 async function startServer(kind) {
   const port = await freePort();
@@ -131,7 +138,7 @@ async function startServer(kind) {
     console.log('building for preview (npm run build)...');
     // Build production as it ships with sign-in switched off, whatever
     // .env.local says. The pwa journey checks the SDK stays out of that build.
-    execFileSync('npm', ['run', 'build'], { cwd: APP_DIR, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, VITE_NEON_AUTH_URL: '' } });
+    execFileSync('npm', ['run', 'build'], { cwd: APP_DIR, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, VITE_NEON_AUTH_URL: '', VITE_NEON_DATA_API_URL: '' } });
   }
   const viteArgs = kind === 'preview' ? ['vite', 'preview'] : ['vite'];
   if (variant) viteArgs.push('--force');
@@ -529,6 +536,105 @@ const JOURNEYS = {
     }
   },
 
+  async quotes(j) {
+    const { page } = j;
+    const nav = (label) => page.click(el(`byText('nav.bottom-nav .bottom-nav-item', ${JSON.stringify(label)})`), `nav ${label}`);
+    const saveButton = el(`document.querySelector('.save-quote-btn')`);
+    const sheetText = () => page.eval(`document.querySelector('dialog.quote-sheet[open]')?.innerText ?? ''`);
+    const actionLabels = () => page.eval(el(`[...document.querySelectorAll('.actions-bar > button')].filter(visible).map((b) => b.textContent.trim())`));
+    const ledgerText = () => page.eval(`document.querySelector('.placeholder-screen')?.innerText ?? ''`);
+    // A date input takes keystrokes per segment, not inserted text.
+    const typeDate = async (mmddyyyy) => {
+      await page.eval(`document.querySelector('dialog.quote-sheet input[type=date]').focus()`);
+      for (const ch of mmddyyyy) {
+        await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: ch, text: ch, unmodifiedText: ch });
+        await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: ch });
+      }
+    };
+
+    // 1. Sign-in unset: no Quote UI anywhere, the app exactly as before.
+    await openApp(page, await serverUrl('dev-auth-unconfigured'));
+    j.check(await page.eval(`!document.querySelector('.save-quote-btn, dialog.quote-sheet')`), 'unconfigured: the Calculator has no Save as Quote button or sheet');
+    j.eq(await actionLabels(), ['Copy Text', 'Save Image', 'Reset'], 'unconfigured: the action bar is the original three buttons');
+    await nav('Ledger');
+    j.check(await page.eval(`!document.querySelector('.upcoming')`), 'unconfigured: the Ledger has no Upcoming section');
+    j.check(/Sign-in isn't available yet/.test(await ledgerText()), 'unconfigured: the Ledger keeps its original note');
+    await j.shot('unconfigured-ledger');
+
+    // 2. Signed in but no Data API: Quotes can't work, so they don't show.
+    await openApp(page, await serverUrl('dev-quotes-no-data-api'));
+    await nav('Account');
+    await page.waitUntil(`/You're signed in/.test(document.querySelector('.placeholder-screen')?.innerText ?? '')`, { label: 'stub signed in' });
+    await nav('Calculator');
+    j.check(await page.eval(`!document.querySelector('.save-quote-btn')`), 'no Data API: no Save as Quote button even when signed in');
+
+    // 3. Signed out: Save offers sign-in, and nothing reaches the Data API.
+    const fake = await fakeNeon();
+    await openApp(page, await serverUrl('dev-quotes-signed-out'));
+    await page.waitUntil(`!document.querySelector('.save-quote-btn')?.disabled`, { label: 'Save enabled once sign-in is known' });
+    await page.click(saveButton, 'Save as Quote (signed out)');
+    await page.waitUntil(`!!document.querySelector('dialog.quote-sheet[open]')`, { label: 'sheet open' });
+    const signedOut = await sheetText();
+    j.check(/Sign in to save Quotes/.test(signedOut) && /Sign in with Google/.test(signedOut), 'signed out: Save offers sign-in, not an error', signedOut);
+    j.check(!/not saved|wrong/i.test(signedOut), 'signed out: no error message is shown', signedOut);
+    await j.shot('signed-out-sheet');
+    await page.click(el(`byText('dialog.quote-sheet button', 'Not now')`), 'Not now');
+    await page.waitUntil(`!document.querySelector('dialog.quote-sheet[open]')`, { label: 'sheet closed' });
+    await nav('Ledger');
+    j.check(await page.eval(`!document.querySelector('.upcoming')`), 'signed out: the Ledger shows no Upcoming list');
+    j.check(!fake.state.requests.some((r) => r.path.startsWith('/db/')), 'signed out: no request reaches the Data API');
+
+    // 4. Signed in: save, fail, list.
+    await openApp(page, await serverUrl('dev-quotes-signed-in'));
+    await page.waitUntil(`!document.querySelector('.save-quote-btn')?.disabled`, { label: 'Save enabled once signed in' });
+    j.eq(await actionLabels(), ['Save as Quote', 'Copy Text', 'Save Image', 'Reset'], 'signed in: Save as Quote sits above the three actions');
+    await j.shot('signed-in-calculator');
+    await page.click(saveButton, 'Save as Quote');
+    await page.waitUntil(`!!document.querySelector('dialog.quote-sheet[open] form')`, { label: 'save form open' });
+    j.check(/Package Rental/.test(await sheetText()) && /₱11,500/.test(await sheetText()), 'the sheet shows the Mode and the expected profit on screen', await sheetText());
+    await page.click(el(`byText('dialog.quote-sheet button', 'Save Quote')`), 'Save Quote (empty)');
+    await page.waitUntil(`/Give the Quote a name/.test(document.querySelector('dialog.quote-sheet')?.innerText ?? '')`, { label: 'name required message' });
+    j.check(true, 'an empty name is refused with a plain message');
+    await page.fill(el(`document.querySelector('dialog.quote-sheet input[name=quote-name]')`), 'Cruz wedding', 'Quote name');
+    await typeDate('03142027');
+    j.eq(await page.eval(`document.querySelector('dialog.quote-sheet input[type=date]').value`), '2027-03-14', 'event date entered');
+    await j.shot('signed-in-form');
+
+    fake.state.failNextPost = true;
+    await page.click(el(`byText('dialog.quote-sheet button', 'Save Quote')`), 'Save Quote (server fails)');
+    await page.waitUntil(`/not saved/.test(document.querySelector('dialog.quote-sheet [role=alert]')?.textContent ?? '')`, { label: 'failure message' });
+    j.check(await page.eval(`!!document.querySelector('dialog.quote-sheet[open]')`), 'a failed save keeps the sheet open with the typed values');
+    j.eq(fake.state.quotes.length, 0, 'a failed save stored nothing');
+    await j.shot('save-failed');
+
+    await page.click(el(`byText('dialog.quote-sheet button', 'Save Quote')`), 'Save Quote');
+    await waitToast(page, 'Saved Quote: Cruz wedding');
+    j.check(await page.eval(`!document.querySelector('dialog.quote-sheet[open]')`), 'a successful save closes the sheet and shows a toast');
+    const posts = fake.state.requests.filter((r) => r.method === 'POST' && r.path === '/db/rest/v1/quotes');
+    const sent = JSON.parse(posts.at(-1).body);
+    j.eq(posts.at(-1).headers.authorization, `Bearer ${FAKE_JWT}`, 'the save carries the Neon Auth JWT');
+    j.check(!('user_id' in sent), 'the save never sends a user id', Object.keys(sent));
+    j.eq([sent.name, sent.event_date, sent.mode, sent.inputs.mode], ['Cruz wedding', '2027-03-14', 'package', 'package'], 'the save records name, date and Mode');
+    j.eq([sent.gross_revenue, sent.total_expenses, sent.net_profit], [15000, 3500, 11500], 'the save records the figures on screen');
+    j.check(Array.isArray(sent.inputs.miscFees) && sent.inputs.miscFees.length > 0 && Array.isArray(sent.inputs.revenueItems), 'the save records the custom rows', sent.inputs.miscFees?.map((r) => r.name));
+
+    await nav('Ledger');
+    await page.waitUntil(`!!document.querySelector('.upcoming-item')`, { label: 'Upcoming list loaded' });
+    const item = await page.eval(`document.querySelector('.upcoming-item').innerText`);
+    j.check(/Cruz wedding/.test(item) && /Sun, Mar 14, 2027/.test(item) && /Package Rental/.test(item) && /₱11,500/.test(item), 'Upcoming shows name, date, Mode and predicted net profit', item);
+    await j.shot('ledger-upcoming');
+
+    await page.viewport(320, 700);
+    const width = await page.eval('document.documentElement.scrollWidth');
+    j.check(width <= 320, '320px: the Ledger with Upcoming has no horizontal overflow', width);
+    await nav('Calculator');
+    await page.click(saveButton, 'Save as Quote at 320px');
+    await page.waitUntil(`!!document.querySelector('dialog.quote-sheet[open]')`, { label: 'sheet open at 320px' });
+    const sheet = await page.eval(`(() => { const r = document.querySelector('dialog.quote-sheet[open]').getBoundingClientRect(); return { left: r.left, right: r.right, width: document.documentElement.scrollWidth }; })()`);
+    j.check(sheet.left >= 0 && sheet.right <= 320 && sheet.width <= 320, '320px: the Save sheet fits the screen', sheet);
+    await j.shot('sheet-320');
+  },
+
   async provisioning(j) {
     const out = join(j.dir, 'transcript.txt');
     try {
@@ -588,6 +694,7 @@ try {
   }
 } finally {
   await chrome.close();
+  if (fakeNeonServer) await (await fakeNeonServer).close();
   if (!flag('keep-servers')) {
     for (const p of started) { try { process.kill(-p.pid, 'SIGTERM'); } catch { /* gone */ } }
   }

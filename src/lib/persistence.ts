@@ -108,7 +108,7 @@ function sanitizeLineItems(value: unknown, fallback: LineItem[]): LineItem[] {
 }
 
 /** Rebuilds a trustworthy state field by field, dropping anything unrecognised. */
-function sanitizeState(value: unknown): CalculationInputs {
+export function sanitizeState(value: unknown): CalculationInputs {
   const defaults = defaultState();
   if (!isRecord(value)) return defaults;
 

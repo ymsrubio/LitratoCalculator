@@ -9,11 +9,14 @@ import {
 
 const config = readAuthConfig(import.meta.env.VITE_NEON_AUTH_URL);
 const client = config.kind === 'ready' ? connectAuth(config.url) : null;
+const getToken = async (): Promise<string | null> => (client ? client.token() : null);
 
 export interface Auth {
   state: AuthState;
   signIn: () => void;
   signOut: () => void;
+  /** The Data API JWT, or null when signed out. Stable across renders. */
+  getToken: () => Promise<string | null>;
 }
 
 /**
@@ -65,5 +68,5 @@ export function useAuth(): Auth {
     );
   };
 
-  return { state, signIn, signOut };
+  return { state, signIn, signOut, getToken };
 }

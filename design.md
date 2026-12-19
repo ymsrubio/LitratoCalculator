@@ -212,4 +212,6 @@ screen rather than on paper:
 
 - Whether Outfit is loaded properly or dropped in favour of the system font.
 - The exact treatment of a factor row now that it has room to breathe.
-- Where the Save action lives on the Calculator once accounts exist.
+- ~~Where the Save action lives on the Calculator once accounts exist.~~ Settled in
+  #17: a full-width secondary `Save as Quote` button above the three report
+  actions, shown only when saving can work, so Copy Text stays the one primary.
