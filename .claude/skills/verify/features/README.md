@@ -36,6 +36,7 @@ The shipped defaults below are the baseline every journey asserts against. They 
 - [Copy Text, Save Image, Reset](./actions.md) covers the action bar.
 - [Autosave](./autosave.md) covers surviving a reload. It ships with branch `refactor/extract-calculations`.
 - [Bottom navigation](./navigation.md) covers the Calculator, Ledger and Account destinations.
+- [Account and Google sign-in](./account.md) covers the Account screen's unconfigured, signed-out and failed-sign-in states.
 - [Install and offline](./pwa.md) covers the PWA manifest, the service worker, and an offline reload.
 - [Narrow phones](./mobile-320.md) covers layout at 375px and 320px wide.
 - [Provisioning wizard](./provisioning.md) covers `scripts/provision.sh` in a terminal.
