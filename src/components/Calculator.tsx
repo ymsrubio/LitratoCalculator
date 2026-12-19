@@ -1,4 +1,4 @@
-import { useState, useRef } from 'react';
+import { useState, useRef, useEffect, useMemo } from 'react';
 import { toBlob } from 'html-to-image';
 import {
   Copy,
@@ -8,7 +8,15 @@ import {
   Share2
 } from 'lucide-react';
 
-import { calculate, type LineItem } from '../lib/calculate';
+import { calculate, type CalculationInputs, type LineItem, type Mode } from '../lib/calculate';
+import { clearState, defaultState, loadState, saveState } from '../lib/persistence';
+
+/**
+ * How long typing has to pause before the calculation is written to storage.
+ * Long enough that a burst of keystrokes costs one write, short enough that a
+ * user who stops and closes the tab still keeps their numbers.
+ */
+const SAVE_DEBOUNCE_MS = 400;
 
 // Misc Fee and Revenue rows are the same shape; the names distinguish intent.
 export type CustomMiscFee = LineItem;
@@ -27,32 +35,34 @@ function Calculator() {
   // Fixed currency symbol (Philippine Peso only)
   const currency = '₱';
 
+  // The calculation the user left behind, or the shipped defaults when there is
+  // nothing stored or storage is unavailable. Read once, lazily, so the first
+  // paint already shows the restored numbers and no reload is ever needed.
+  const [restored] = useState(loadState);
+
   // Active mode switcher tab
-  const [activeTab, setActiveTab] = useState<'package' | 'retail' | 'percent'>('package');
+  const [activeTab, setActiveTab] = useState<Mode>(restored.mode);
 
   // Mode 1 (Package Rental) Input states
-  const [rentalPrice, setRentalPrice] = useState<number>(15000);
+  const [rentalPrice, setRentalPrice] = useState<number>(restored.rentalPrice);
 
   // Mode 2 (Retail Booth / Copies) Input states
-  const [sellingPricePerPrint, setSellingPricePerPrint] = useState<number>(150);
-  const [printsSoldQty, setPrintsSoldQty] = useState<number>(150);
-  const [spaceRentalCost, setSpaceRentalCost] = useState<number>(3500);
+  const [sellingPricePerPrint, setSellingPricePerPrint] = useState<number>(restored.sellingPricePerPrint);
+  const [printsSoldQty, setPrintsSoldQty] = useState<number>(restored.printsSoldQty);
+  const [spaceRentalCost, setSpaceRentalCost] = useState<number>(restored.spaceRentalCost);
 
   // Mode 3 (Percentage Cut) Input states
-  const [commissionRate, setCommissionRate] = useState<number>(20); // e.g. 20% cut to the organizer
+  const [commissionRate, setCommissionRate] = useState<number>(restored.commissionRate); // e.g. 20% cut to the organizer
 
   // Shared / Operational factor states
-  const [printCost, setPrintCost] = useState<number>(12);
-  const [printQty, setPrintQty] = useState<number>(100);
-  const [employeeCost, setEmployeeCost] = useState<number>(500);
-  const [employeeCount, setEmployeeCount] = useState<number>(2);
-  const [transportCost, setTransportCost] = useState<number>(1000);
+  const [printCost, setPrintCost] = useState<number>(restored.printCost);
+  const [printQty, setPrintQty] = useState<number>(restored.printQty);
+  const [employeeCost, setEmployeeCost] = useState<number>(restored.employeeCost);
+  const [employeeCount, setEmployeeCount] = useState<number>(restored.employeeCount);
+  const [transportCost, setTransportCost] = useState<number>(restored.transportCost);
 
   // Custom Misc Fees dynamic state (with default Food & Magnet Cost rows)
-  const [customMiscFees, setCustomMiscFees] = useState<CustomMiscFee[]>([
-    { id: 'default-food', name: 'Food / Crew Meals', type: 'unit', amount: 0, unitCount: 2, unitPrice: 150 },
-    { id: 'default-magnet-cost', name: 'Magnet Cost / Production', type: 'unit', amount: 0, unitCount: 0, unitPrice: 15 }
-  ]);
+  const [customMiscFees, setCustomMiscFees] = useState<CustomMiscFee[]>(restored.miscFees);
   const [isAddingMiscFee, setIsAddingMiscFee] = useState<boolean>(false);
   const [newFeeName, setNewFeeName] = useState<string>('');
   const [newFeeType, setNewFeeType] = useState<'flat' | 'unit'>('flat');
@@ -61,9 +71,7 @@ function Calculator() {
   const [newFeeUnitPrice, setNewFeeUnitPrice] = useState<number>(0);
 
   // Custom Revenue Items dynamic state (with default Magnet Add-ons @ ₱50)
-  const [customRevenueItems, setCustomRevenueItems] = useState<CustomRevenueItem[]>([
-    { id: 'default-magnet', name: 'Magnet Add-ons', type: 'unit', amount: 0, unitCount: 0, unitPrice: 50 }
-  ]);
+  const [customRevenueItems, setCustomRevenueItems] = useState<CustomRevenueItem[]>(restored.revenueItems);
   const [isAddingRevenueItem, setIsAddingRevenueItem] = useState<boolean>(false);
   const [newRevName, setNewRevName] = useState<string>('');
   const [newRevType, setNewRevType] = useState<'flat' | 'unit'>('unit');
@@ -159,23 +167,90 @@ function Calculator() {
     }));
   };
 
+  // The whole calculation in one object: what the arithmetic reads, and exactly
+  // what gets persisted. Keeping it as a single value means the two can never
+  // drift apart as fields are added.
+  // Memoised so the autosave effect below reschedules on a real edit rather than
+  // on every render — a toast appearing must not restart the debounce.
+  const inputs: CalculationInputs = useMemo(
+    () => ({
+      mode: activeTab,
+      rentalPrice,
+      sellingPricePerPrint,
+      printsSoldQty,
+      spaceRentalCost,
+      commissionRate,
+      printCost,
+      printQty,
+      employeeCost,
+      employeeCount,
+      transportCost,
+      miscFees: customMiscFees,
+      revenueItems: customRevenueItems
+    }),
+    [
+      activeTab,
+      rentalPrice,
+      sellingPricePerPrint,
+      printsSoldQty,
+      spaceRentalCost,
+      commissionRate,
+      printCost,
+      printQty,
+      employeeCost,
+      employeeCount,
+      transportCost,
+      customMiscFees,
+      customRevenueItems
+    ]
+  );
+
   // All profit arithmetic lives in src/lib/calculate.ts so it can be tested
   // without rendering. This computes the active Mode only.
-  const result = calculate({
-    mode: activeTab,
-    rentalPrice,
-    sellingPricePerPrint,
-    printsSoldQty,
-    spaceRentalCost,
-    commissionRate,
-    printCost,
-    printQty,
-    employeeCost,
-    employeeCount,
-    transportCost,
-    miscFees: customMiscFees,
-    revenueItems: customRevenueItems
-  });
+  const result = calculate(inputs);
+
+  // Autosave, debounced: every edit reschedules the write rather than performing
+  // one, so a burst of typing costs a single serialisation. The cleanup cancelling
+  // the pending timer is what makes that debounce work. A failed write is silent
+  // on purpose — storage being blocked or full should cost the user nothing.
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      saveState(inputs);
+    }, SAVE_DEBOUNCE_MS);
+
+    return () => clearTimeout(timer);
+  }, [inputs]);
+
+  // That same cleanup is wrong on the way out: cancelling the pending write
+  // means a tab closed within SAVE_DEBOUNCE_MS of the last keystroke takes those
+  // numbers with it, which is exactly the "close the tab" case autosave exists
+  // for. Holding the latest inputs in a ref lets the unload path write them
+  // immediately, without the debounce having to fire first.
+  const latestInputs = useRef(inputs);
+  useEffect(() => {
+    latestInputs.current = inputs;
+  }, [inputs]);
+
+  useEffect(() => {
+    const flush = () => {
+      saveState(latestInputs.current);
+    };
+    // `pagehide` is the event that still fires when a tab is closed or frozen
+    // into the back/forward cache, including on mobile Safari where `unload`
+    // does not. `visibilitychange` covers the app merely being backgrounded,
+    // which on a phone is how most sessions actually end.
+    const flushIfHidden = () => {
+      if (document.visibilityState === 'hidden') flush();
+    };
+
+    window.addEventListener('pagehide', flush);
+    document.addEventListener('visibilitychange', flushIfHidden);
+
+    return () => {
+      window.removeEventListener('pagehide', flush);
+      document.removeEventListener('visibilitychange', flushIfHidden);
+    };
+  }, []);
 
   const { photoSales, printsCost, staffCost, organizerCut, totalMiscCost, totalCustomRevenue } =
     result.breakdown;
@@ -362,50 +437,49 @@ ${miscText}
 
   // Reset to defaults
   const handleReset = () => {
-    setCustomMiscFees([
-      { id: 'default-food', name: 'Food / Crew Meals', type: 'unit', amount: 0, unitCount: 2, unitPrice: 150 },
-      { id: 'default-magnet-cost', name: 'Magnet Cost / Production', type: 'unit', amount: 0, unitCount: 0, unitPrice: 15 }
-    ]);
+    // One source of truth for the shipped values, shared with what a first-time
+    // visitor and a failed storage read both get.
+    const defaults = defaultState();
+
+    // Drop the persisted calculation along with the in-memory one. The record is
+    // removed outright, so nothing stale can survive even if the next write is
+    // refused; the autosave effect then mirrors the reset state back on its next
+    // tick. Reset is per-Mode by design, so the Modes it does not touch keep
+    // their values in storage exactly as they keep them on screen.
+    clearState();
+
+    setCustomMiscFees(defaults.miscFees);
     setIsAddingMiscFee(false);
     setNewFeeName('');
     setNewFeeAmount(0);
     setNewFeeUnitCount(1);
     setNewFeeUnitPrice(0);
 
-    setCustomRevenueItems([
-      { id: 'default-magnet', name: 'Magnet Add-ons', type: 'unit', amount: 0, unitCount: 0, unitPrice: 50 }
-    ]);
+    setCustomRevenueItems(defaults.revenueItems);
     setIsAddingRevenueItem(false);
     setNewRevName('');
     setNewRevAmount(0);
     setNewRevUnitCount(1);
     setNewRevUnitPrice(50);
 
+    setPrintCost(defaults.printCost);
+    setEmployeeCost(defaults.employeeCost);
+    setEmployeeCount(defaults.employeeCount);
+    setTransportCost(defaults.transportCost);
+
     if (activeTab === 'package') {
-      setRentalPrice(15000);
-      setPrintCost(12);
-      setPrintQty(100);
-      setEmployeeCost(500);
-      setEmployeeCount(2);
-      setTransportCost(1000);
+      setRentalPrice(defaults.rentalPrice);
+      setPrintQty(defaults.printQty);
       triggerToast('Reset Package Rental defaults');
     } else if (activeTab === 'retail') {
-      setSellingPricePerPrint(150);
-      setPrintsSoldQty(150);
-      setSpaceRentalCost(3500);
-      setPrintCost(12);
-      setEmployeeCost(500);
-      setEmployeeCount(2);
-      setTransportCost(1000);
+      setSellingPricePerPrint(defaults.sellingPricePerPrint);
+      setPrintsSoldQty(defaults.printsSoldQty);
+      setSpaceRentalCost(defaults.spaceRentalCost);
       triggerToast('Reset Retail Booth defaults');
     } else {
-      setSellingPricePerPrint(150);
-      setPrintsSoldQty(150);
-      setCommissionRate(20);
-      setPrintCost(12);
-      setEmployeeCost(500);
-      setEmployeeCount(2);
-      setTransportCost(1000);
+      setSellingPricePerPrint(defaults.sellingPricePerPrint);
+      setPrintsSoldQty(defaults.printsSoldQty);
+      setCommissionRate(defaults.commissionRate);
       triggerToast('Reset Percentage Cut defaults');
     }
   };
