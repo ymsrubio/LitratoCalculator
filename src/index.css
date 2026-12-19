@@ -426,9 +426,12 @@ body.is-exporting-active .trash-btn,
   color: var(--loss);
 }
 
+/* Two 44px steppers plus a readable value need about 140px per control. Where
+   two of those don't fit side by side (320px phones), the controls stack
+   rather than push the page wider than the screen. */
 .dual-controls-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
   gap: var(--space-3);
 }
 
@@ -483,10 +486,13 @@ body.is-exporting-active .trash-btn,
   color: var(--text-primary);
   gap: var(--space-1);
   font-variant-numeric: tabular-nums;
+  flex: 1;
+  min-width: 0;
 }
 
 .dual-input {
-  width: 48px;
+  width: 100%;
+  min-width: 0;
   text-align: center;
   background: transparent;
   border: none;
