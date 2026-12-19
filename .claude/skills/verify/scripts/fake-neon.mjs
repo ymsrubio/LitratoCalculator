@@ -1,0 +1,76 @@
+// A stand-in for Neon Auth and the Neon Data API, for the quotes journey only.
+// It lets the real app and the real @neon/auth SDK run signed in or signed out
+// without Yuan's Neon project or a Google account. It proves the app's side of
+// the contract (what it sends, how it reacts); RLS itself is proved against
+// real Postgres in db/quotes-rls.test.ts, never here.
+//
+// Paths:
+//   /signed-in/auth/get-session   a session with a JWT (set-auth-jwt header)
+//   /signed-out/auth/get-session  no session
+//   /db/rest/v1/quotes            GET lists, POST saves (PostgREST shape)
+import { createServer } from 'node:http';
+
+const b64url = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
+
+export const FAKE_SUB = 'verify-user';
+export const FAKE_JWT = `${b64url({ alg: 'EdDSA', typ: 'JWT' })}.${b64url({ sub: FAKE_SUB, exp: Math.floor(Date.now() / 1000) + 3600 })}.c2ln`;
+
+export async function startFakeNeon() {
+  const state = { quotes: [], requests: [], failNextPost: false };
+
+  const server = createServer(async (req, res) => {
+    const origin = req.headers.origin ?? '*';
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Access-Control-Allow-Credentials', 'true');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', req.headers['access-control-request-headers'] ?? '*');
+    res.setHeader('Access-Control-Expose-Headers', 'set-auth-jwt');
+    res.setHeader('Vary', 'Origin');
+    if (req.method === 'OPTIONS') return res.writeHead(204).end();
+
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    const url = new URL(req.url, 'http://fake');
+    state.requests.push({ method: req.method, path: url.pathname, search: url.search, headers: req.headers, body });
+    const json = (status, value, headers = {}) =>
+      res.writeHead(status, { 'Content-Type': 'application/json', ...headers }).end(JSON.stringify(value));
+
+    if (url.pathname === '/signed-out/auth/get-session') return json(200, null);
+    if (url.pathname === '/signed-in/auth/get-session') {
+      const now = new Date();
+      return json(200, {
+        session: {
+          id: 'session-1', token: 'opaque-session-token', userId: FAKE_SUB,
+          expiresAt: new Date(now.getTime() + 86400000).toISOString(),
+          createdAt: now.toISOString(), updatedAt: now.toISOString(),
+        },
+        user: {
+          id: FAKE_SUB, name: 'Verify Operator', email: 'operator@example.test', emailVerified: true,
+          createdAt: now.toISOString(), updatedAt: now.toISOString(),
+        },
+      }, { 'set-auth-jwt': FAKE_JWT });
+    }
+    if (url.pathname === '/db/rest/v1/quotes') {
+      if (req.headers.authorization !== `Bearer ${FAKE_JWT}`) return json(401, { message: 'JWT required' });
+      if (req.method === 'GET') {
+        const sorted = [...state.quotes].sort((a, b) => b.event_date.localeCompare(a.event_date) || b.created_at.localeCompare(a.created_at));
+        return json(200, sorted);
+      }
+      if (req.method === 'POST') {
+        if (state.failNextPost) {
+          state.failNextPost = false;
+          return json(503, { message: 'unavailable' });
+        }
+        // Mirrors the migration: the owner comes from the JWT, never the body.
+        const row = { ...JSON.parse(body), id: `q-${state.quotes.length + 1}`, user_id: FAKE_SUB, created_at: new Date().toISOString() };
+        state.quotes.push(row);
+        return json(201, [row]);
+      }
+    }
+    json(404, { message: 'not found' });
+  });
+
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  return { base, state, close: () => new Promise((resolve) => server.close(resolve)) };
+}

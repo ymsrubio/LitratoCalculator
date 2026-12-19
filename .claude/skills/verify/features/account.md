@@ -1,6 +1,6 @@
 # Account and Google sign-in
 
-The Account tab offers Google sign-in through Neon Auth (`src/lib/auth.ts`, `src/hooks/useAuth.ts`). It has four states: unconfigured, checking, signed out and signed in. The Calculator never asks anyone to sign in.
+The Account tab offers Google sign-in through Neon Auth (`src/lib/auth.ts`, `src/hooks/useAuth.ts`). It has four states: unconfigured, checking, signed out and signed in. The Calculator never asks anyone to sign in on its own; only tapping Save as Quote, which shows only when sign-in is set up, offers it (see `quotes.md`).
 
 ## Sub-features
 
@@ -19,7 +19,7 @@ The Account tab offers Google sign-in through Neon Auth (`src/lib/auth.ts`, `src
 
 The journey starts two extra dev servers. Vite gives process env priority over `.env.local`, so they ignore the real config without reading it.
 
-- `dev-auth-unconfigured` sets `VITE_NEON_AUTH_URL=''`.
+- `dev-auth-unconfigured` sets `VITE_NEON_AUTH_URL=''` (and `VITE_NEON_DATA_API_URL=''`).
 - `dev-auth-unreachable` points it at a closed localhost port. That makes the real SDK fail at the network, which is the production boundary. No Neon API is faked.
 - Run `--only account`.
 
