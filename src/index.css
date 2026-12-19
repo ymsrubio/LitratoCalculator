@@ -850,6 +850,22 @@ body.is-exporting-active .trash-btn,
   border-color: var(--brand-deep);
 }
 
+.add-misc-form-box .factor-input-wrapper {
+  min-height: 44px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0 var(--space-2);
+}
+
+.add-misc-form-box .factor-input {
+  flex: 1;
+  align-self: stretch;
+  min-width: 0;
+  min-height: 0;
+  width: 100%;
+}
+
 .type-toggle-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;

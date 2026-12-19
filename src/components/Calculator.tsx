@@ -610,7 +610,7 @@ ${miscText}
                                 type="number"
                                 className="dual-input"
                                 style={{ width: '44px', textAlign: 'center' }}
-                                value={item.unitCount === 0 ? '' : item.unitCount}
+                                value={item.unitCount}
                                 onChange={(e) => handleUpdateCustomRevenueItem(item.id, 'unitCount', Math.max(0, parseInt(e.target.value) || 0))}
                               />
                               <button
@@ -824,7 +824,7 @@ ${miscText}
                               type="number"
                               className="dual-input"
                               style={{ width: '44px', textAlign: 'center' }}
-                              value={item.unitCount === 0 ? '' : item.unitCount}
+                              value={item.unitCount}
                               onChange={(e) => handleUpdateCustomMiscFee(item.id, 'unitCount', Math.max(0, parseInt(e.target.value) || 0))}
                             />
                             <button
