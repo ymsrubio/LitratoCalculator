@@ -1,5 +1,5 @@
 /**
- * The only module in the app that performs data access (issue #17, #10 §
+ * The only module in the app that performs data access (issues #17 and #28, #10 §
  * "New seam"). Components hold a Repository and never see HTTP, URLs or
  * tokens.
  *
@@ -35,6 +35,25 @@ export interface Quote extends QuoteDraft {
   createdAt: string;
 }
 
+/**
+ * What the Calculator hands over to log a Job: what actually happened
+ * (CONTEXT.md § Job). A Job logged this way has no Quote (issue #28); the link
+ * to a Quote is issue #29.
+ */
+export interface JobDraft {
+  name: string;
+  /** The day the Job happened. */
+  jobDate: IsoDate;
+  inputs: CalculationInputs;
+  /** Stored as computed, so a later formula change never rewrites history. */
+  figures: CalculationResult;
+}
+
+export interface Job extends JobDraft {
+  id: string;
+  createdAt: string;
+}
+
 export type RepositoryError =
   | { kind: 'signed-out' }
   | { kind: 'unreachable' }
@@ -47,6 +66,9 @@ export interface Repository {
   saveQuote(draft: QuoteDraft): Promise<Result<Quote>>;
   /** Every Quote of the signed-in Account, latest event date first. */
   listQuotes(): Promise<Result<Quote[]>>;
+  saveJob(draft: JobDraft): Promise<Result<Job>>;
+  /** Every Job of the signed-in Account, latest Job date first. */
+  listJobs(): Promise<Result<Job[]>>;
 }
 
 export interface RepositoryDeps {
@@ -112,25 +134,43 @@ const BREAKDOWN_FIELDS: readonly (keyof CalculationBreakdown)[] = [
   'totalCustomRevenue',
 ];
 
+/**
+ * A breakdown field that is absent or null reads as 0, so adding a field to
+ * CalculationBreakdown later never hides the records saved before it. A field
+ * that is present but not a number means the row is not what was stored.
+ */
 function parseBreakdown(value: unknown): CalculationBreakdown | null {
   if (!isRecord(value)) return null;
   const parsed: Partial<Record<keyof CalculationBreakdown, number>> = {};
   for (const field of BREAKDOWN_FIELDS) {
-    const n = toNumber(value[field]);
+    const raw = value[field];
+    const n = raw === undefined || raw === null ? 0 : toNumber(raw);
     if (n === null) return null;
     parsed[field] = n;
   }
   return parsed as CalculationBreakdown;
 }
 
-function parseQuote(row: unknown): Quote | null {
+/** The columns a Quote and a Job share, read back from one row. */
+interface StoredCalculation {
+  id: string;
+  name: string;
+  date: IsoDate;
+  createdAt: string;
+  inputs: CalculationInputs;
+  figures: CalculationResult;
+}
+
+/** Validates one row field by field; null when it is not a saved calculation. */
+function parseStored(row: unknown, dateColumn: string): StoredCalculation | null {
   if (!isRecord(row)) return null;
-  const { id, name, event_date, mode, created_at } = row;
+  const { id, name, mode, created_at } = row;
+  const rawDate = row[dateColumn];
   if (typeof id !== 'string' || id === '') return null;
   if (typeof name !== 'string' || name === '') return null;
-  if (typeof event_date !== 'string') return null;
-  const eventDate = toIsoDate(event_date);
-  if (!eventDate) return null;
+  if (typeof rawDate !== 'string') return null;
+  const date = toIsoDate(rawDate);
+  if (!date) return null;
   if (!MODES.includes(mode as Mode)) return null;
   if (typeof created_at !== 'string' || Number.isNaN(Date.parse(created_at))) return null;
   if (!isRecord(row.inputs) || row.inputs.mode !== mode) return null;
@@ -158,29 +198,47 @@ function parseQuote(row: unknown): Quote | null {
   return {
     id,
     name,
-    eventDate,
+    date,
     createdAt: created_at,
     inputs: sanitizeState(row.inputs),
     figures: { grossRevenue, totalExpenses, netProfit, profitMargin, breakEvenCopies, breakdown },
   };
 }
 
-function parseRows(body: unknown): Quote[] | null {
-  if (!Array.isArray(body)) return null;
-  const quotes: Quote[] = [];
-  for (const row of body) {
-    const quote = parseQuote(row);
-    if (!quote) return null;
-    quotes.push(quote);
-  }
-  return quotes;
+function parseQuote(row: unknown): Quote | null {
+  const stored = parseStored(row, 'event_date');
+  if (!stored) return null;
+  const { date, ...rest } = stored;
+  return { ...rest, eventDate: date };
 }
 
-function toRow(draft: QuoteDraft) {
-  const { inputs, figures } = draft;
+function parseJob(row: unknown): Job | null {
+  const stored = parseStored(row, 'job_date');
+  if (!stored) return null;
+  const { date, ...rest } = stored;
+  return { ...rest, jobDate: date };
+}
+
+/**
+ * A list keeps every row that parses and skips any that doesn't, so one
+ * unreadable record never hides the rest. Only a body that is not a list at
+ * all is an invalid response.
+ */
+function parseList<T>(parse: (row: unknown) => T | null) {
+  return (body: unknown): T[] | null => {
+    if (!Array.isArray(body)) return null;
+    return body.map(parse).filter((item): item is T => item !== null);
+  };
+}
+
+/** A save must come back as exactly the one row written, fully readable. */
+function parseSaved<T>(parse: (row: unknown) => T | null) {
+  return (body: unknown): T | null => (Array.isArray(body) && body.length === 1 ? parse(body[0]) : null);
+}
+
+function calculationColumns(name: string, inputs: CalculationInputs, figures: CalculationResult) {
   return {
-    name: draft.name.trim(),
-    event_date: draft.eventDate,
+    name: name.trim(),
     mode: inputs.mode,
     inputs,
     gross_revenue: figures.grossRevenue,
@@ -191,6 +249,16 @@ function toRow(draft: QuoteDraft) {
     breakdown: figures.breakdown,
   };
 }
+
+const quoteRow = (draft: QuoteDraft) => ({
+  ...calculationColumns(draft.name, draft.inputs, draft.figures),
+  event_date: draft.eventDate,
+});
+
+const jobRow = (draft: JobDraft) => ({
+  ...calculationColumns(draft.name, draft.inputs, draft.figures),
+  job_date: draft.jobDate,
+});
 
 export function createRepository(deps: RepositoryDeps): Repository {
   /**
@@ -236,12 +304,11 @@ export function createRepository(deps: RepositoryDeps): Repository {
   }
 
   return {
-    saveQuote: (draft) =>
-      request('POST', '/quotes', toRow(draft), (json) => {
-        const rows = parseRows(json);
-        return rows?.length === 1 ? rows[0] : null;
-      }),
+    saveQuote: (draft) => request('POST', '/quotes', quoteRow(draft), parseSaved(parseQuote)),
     listQuotes: () =>
-      request('GET', '/quotes?select=*&order=event_date.desc,created_at.desc', undefined, parseRows),
+      request('GET', '/quotes?select=*&order=event_date.desc,created_at.desc', undefined, parseList(parseQuote)),
+    saveJob: (draft) => request('POST', '/jobs', jobRow(draft), parseSaved(parseJob)),
+    listJobs: () =>
+      request('GET', '/jobs?select=*&order=job_date.desc,created_at.desc', undefined, parseList(parseJob)),
   };
 }
