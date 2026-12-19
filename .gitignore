@@ -36,7 +36,10 @@ AGENTS.md
 .agents
 .gemini
 CLAUDE.md
-.claude
+# .claude stays ignored (worktrees, local settings, verify-runs evidence)
+# except the project verify skill, which later sessions rely on.
+.claude/*
+!.claude/skills/
 .cursor
 .cursorrules
 .windsurf

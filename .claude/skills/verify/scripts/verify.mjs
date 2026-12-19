@@ -1,0 +1,519 @@
+#!/usr/bin/env node
+// Drives the LitratoCalculator in real headless Chrome the way its user does,
+// one journey per feature in ../features/. Usage is in ../SKILL.md.
+import { spawn, execFileSync } from 'node:child_process';
+import { createServer } from 'node:net';
+import { existsSync, mkdirSync, readFileSync, writeFileSync, readdirSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { launchChrome, openPage, sleep } from './cdp.mjs';
+
+const SKILL_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const REPO = resolve(SKILL_DIR, '../../..');
+
+const args = process.argv.slice(2);
+const flag = (name) => args.includes(`--${name}`);
+const opt = (name, fallback) => {
+  const i = args.indexOf(`--${name}`);
+  return i >= 0 ? args[i + 1] : fallback;
+};
+const APP_DIR = resolve(opt('app-dir', REPO));
+const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+const RUN_DIR = resolve(opt('out', join(REPO, '.claude/verify-runs', stamp)));
+mkdirSync(RUN_DIR, { recursive: true });
+
+// ── Page vocabulary: stable handles from src/components/*.tsx ─────────────
+const H = `
+  const visible = (e) => !!e && e.getClientRects().length > 0 && !e.closest('[hidden]');
+  const byText = (sel, text) => [...document.querySelectorAll(sel)].find((e) => visible(e) && e.textContent.trim().includes(text));
+  const row = (title) => [...document.querySelectorAll('.factor-row, .factor-row-dual, .misc-fees-container')]
+    .find((e) => visible(e) && e.querySelector('.factor-title, .dual-title')?.textContent.includes(title));
+  const dual = (rowTitle, label) => [...row(rowTitle).querySelectorAll('.dual-control-item')]
+    .find((e) => e.querySelector('.dual-control-label').textContent.includes(label));
+  const card = (name) => [...document.querySelectorAll('.custom-misc-card')]
+    .find((e) => visible(e) && e.querySelector('.custom-misc-name').textContent.trim() === name);
+  const money = (t) => Number(String(t).replace(/[^0-9.-]/g, ''));
+`;
+const el = (body) => `(() => { ${H} return ${body}; })()`;
+
+const readouts = (page) => page.eval(el(`({
+  net: money(document.querySelector('.profit-main-value').textContent),
+  revenue: money(byText('.subbar-item', 'REVENUE').querySelector('.subbar-val').textContent),
+  expenses: money(byText('.subbar-item', 'EXPENSES').querySelector('.subbar-val').textContent),
+  margin: money(byText('.subbar-item', 'MARGIN').querySelector('.subbar-val').textContent),
+  breakEven: document.querySelector('.breakeven-tag') ? money(document.querySelector('.breakeven-tag').textContent.match(/([\\d,]+)\\s*copies/)[1]) : null,
+  mode: document.querySelector('.tab-btn.active')?.textContent.trim(),
+})`));
+
+const MODE_TAB = { package: 'Package Rental', retail: 'Retail Booth', percent: 'Percentage Cut' };
+const switchMode = async (page, mode) => {
+  await page.click(el(`byText('.tab-btn', ${JSON.stringify(MODE_TAB[mode])})`), `Mode tab ${mode}`);
+  await page.waitUntil(el(`document.querySelector('.tab-btn.active')?.textContent.includes(${JSON.stringify(MODE_TAB[mode])})`));
+};
+// The app hides a toast on the previous toast's 2.5s timer, so a second
+// toast can vanish before a poll sees it. Record every message as it is shown
+// instead, from a MutationObserver installed before the app's own scripts.
+const TOAST_RECORDER = `document.addEventListener('DOMContentLoaded', () => {
+  window.__toasts = [];
+  new MutationObserver(() => {
+    const t = document.querySelector('.toast-msg.show')?.textContent.trim();
+    if (t && window.__toasts.at(-1) !== t) window.__toasts.push(t);
+  }).observe(document.documentElement, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['class'] });
+});`;
+const waitToast = async (page, text) => {
+  await page.waitUntil(`(window.__toasts ?? []).some((t) => t.includes(${JSON.stringify(text)}))`, { label: `toast "${text}"` });
+  await page.eval(`window.__toasts = window.__toasts.filter((t) => !t.includes(${JSON.stringify(text)}))`);
+};
+
+// Opens the Misc Fee or Revenue add form, fills it, and saves.
+async function addRow(page, kind, { name, flat, units, price }) {
+  const trigger = kind === 'misc' ? 'Add Misc Fee Item' : 'Add Product / Revenue Item';
+  await page.click(el(`byText('.add-misc-trigger-btn', ${JSON.stringify(trigger)})`), trigger);
+  await page.fill(el(`document.querySelector('.add-misc-form-box .form-text-input')`), name, 'row name');
+  const typeBtn = flat !== undefined ? (kind === 'misc' ? 'Flat Amount' : 'Flat Revenue') : 'Units × Price';
+  await page.click(el(`byText('.add-misc-form-box .type-btn', ${JSON.stringify(typeBtn)})`), typeBtn);
+  const field = (label) => el(`[...document.querySelectorAll('.add-misc-form-box .form-field-group')]
+    .find((g) => g.querySelector('.form-field-label')?.textContent.includes(${JSON.stringify(label)})).querySelector('input')`);
+  if (flat !== undefined) {
+    await page.fill(field(kind === 'misc' ? 'Expense Amount' : 'Amount'), flat, 'flat amount');
+  } else {
+    await page.fill(field(kind === 'misc' ? 'Number of Units' : 'Units'), units, 'units');
+    await page.fill(field(kind === 'misc' ? 'Price per Unit' : 'Price'), price, 'unit price');
+  }
+  await page.click(el(`document.querySelector('.add-misc-form-box .form-btn-save')`), 'Save row');
+  await waitToast(page, `Added ${kind === 'misc' ? 'misc fee' : 'product'}: ${name}`);
+}
+
+// ── Journey runtime ───────────────────────────────────────────────────────
+class Journey {
+  constructor(id, page) {
+    Object.assign(this, { id, page, steps: [], shots: [] });
+    this.dir = join(RUN_DIR, id);
+    mkdirSync(this.dir, { recursive: true });
+  }
+  check(ok, claim, observed) {
+    this.soft(ok, claim, observed);
+    if (!ok) throw new Error(`assertion failed: ${claim}`);
+  }
+  // Records a failure without stopping, for sweeps that should report every
+  // offending screen. The runner fails the journey afterwards.
+  soft(ok, claim, observed) {
+    this.steps.push({ ok: !!ok, claim, observed });
+    console.log(`  ${ok ? 'PASS' : 'FAIL'} ${claim}${observed !== undefined ? `  (observed: ${JSON.stringify(observed)})` : ''}`);
+  }
+  eq(actual, expected, claim) {
+    this.check(JSON.stringify(actual) === JSON.stringify(expected), `${claim} = ${JSON.stringify(expected)}`, actual);
+  }
+  async shot(name) {
+    this.shots.push(await this.page.screenshot(join(this.dir, `${String(this.shots.length + 1).padStart(2, '0')}-${name}.png`)));
+  }
+}
+
+const freePort = () => new Promise((res) => {
+  const s = createServer();
+  s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => res(port)); });
+});
+
+const started = [];
+async function startServer(kind) {
+  const port = await freePort();
+  if (kind === 'preview') {
+    console.log('building for preview (npm run build)...');
+    execFileSync('npm', ['run', 'build'], { cwd: APP_DIR, stdio: ['ignore', 'pipe', 'pipe'] });
+  }
+  const viteArgs = kind === 'preview' ? ['vite', 'preview'] : ['vite'];
+  const logPath = join(RUN_DIR, `server-${kind}.log`);
+  const proc = spawn('npx', [...viteArgs, '--host', '127.0.0.1', '--port', String(port), '--strictPort'], {
+    cwd: APP_DIR, detached: true, stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let log = '';
+  proc.stdout.on('data', (d) => { log += d; writeFileSync(logPath, log); });
+  proc.stderr.on('data', (d) => { log += d; writeFileSync(logPath, log); });
+  started.push(proc);
+  const url = `http://127.0.0.1:${port}/`;
+  for (let i = 0; i < 150; i++) {
+    try {
+      const html = await (await fetch(url)).text();
+      if (html.includes('<div id="root">')) {
+        console.log(`${kind} server ready at ${url} (pgid ${proc.pid})`);
+        return url;
+      }
+    } catch { /* not up yet */ }
+    await sleep(200);
+  }
+  throw new Error(`${kind} server never served the app; see ${logPath}`);
+}
+
+const servers = {};
+const serverUrl = async (kind) => (servers[kind] ??= startServer(kind));
+
+// Opens the app and waits until the Calculator is usable, not just served.
+async function openApp(page, url) {
+  await page.send('Page.addScriptToEvaluateOnNewDocument', { source: TOAST_RECORDER });
+  await page.viewport(390, 844);
+  await page.goto(url);
+  await page.waitUntil(el(`visible(document.querySelector('.profit-main-value')) && visible(document.querySelector('.actions-bar'))`), { label: 'Calculator rendered' });
+}
+
+// ── Journeys (one per features/*.md) ──────────────────────────────────────
+const DEFAULTS = {
+  package: { net: 11500, revenue: 15000, expenses: 3500 },
+  retail: { net: 14900, revenue: 22500, expenses: 7600, breakEven: 43 },
+  percent: { net: 13900, revenue: 22500, expenses: 8600 },
+};
+
+const JOURNEYS = {
+  async modes(j, url) {
+    const { page } = j;
+    await openApp(page, url);
+    for (const mode of ['package', 'retail', 'percent']) {
+      await switchMode(page, mode);
+      const r = await readouts(page);
+      j.eq(r.net, DEFAULTS[mode].net, `${mode} default Net Profit`);
+      j.eq(r.revenue, DEFAULTS[mode].revenue, `${mode} default Revenue`);
+      j.eq(r.expenses, DEFAULTS[mode].expenses, `${mode} default Total Expenses`);
+      if (mode === 'retail') j.eq(r.breakEven, 43, 'retail default Break-Even copies');
+      else j.eq(r.breakEven, null, `${mode} shows no Break-Even tag`);
+      await j.shot(`mode-${mode}`);
+    }
+  },
+
+  async steppers(j, url) {
+    const { page } = j;
+    await openApp(page, url);
+    await page.click(el(`byText('.stepper-btn', '+ 1k')`), '+ 1k');
+    j.eq((await readouts(page)).net, 12500, 'Package "+ 1k" raises Net Profit');
+    await page.fill(el(`row('Package Price').querySelector('input')`), 20000, 'Package Price input');
+    let r = await readouts(page);
+    j.eq([r.revenue, r.net], [20000, 16500], 'typed Package Price 20000 -> [Revenue, Net]');
+    await page.click(el(`dual('Photo Prints', 'Volume').querySelector('.stepper-plus')`), 'prints volume +');
+    await page.click(el(`dual('Staff Helpers', 'Headcount').querySelector('.stepper-plus')`), 'staff count +');
+    await page.fill(el(`row('Gas & Travel').querySelector('input')`), 1500, 'Gas & Travel input');
+    r = await readouts(page);
+    j.eq([r.expenses, r.net, r.margin], [4740, 15260, 76], '120 prints, 3 staff, 1500 travel -> [Expenses, Net, Margin%]');
+    await page.click(el(`dual('Photo Prints', 'Cost').querySelector('.stepper-minus')`), 'print cost -');
+    j.eq((await readouts(page)).expenses, 4620, 'print cost 12 -> 11 lowers Expenses by 120');
+    await j.shot('package-edited');
+
+    await switchMode(page, 'percent');
+    await page.click(el(`byText('.stepper-btn', '+ 5%')`), '+ 5%');
+    r = await readouts(page);
+    j.eq(r.expenses, 8600 + 1125 + 500 + 500 - 150, 'percent: 25% cut plus shared staff/travel/print edits -> Expenses');
+    await j.shot('percent-edited');
+  },
+
+  async 'line-items'(j, url) {
+    const { page } = j;
+    await openApp(page, url);
+    const base = await readouts(page);
+    await addRow(page, 'misc', { name: 'Parking', flat: 250 });
+    j.eq((await readouts(page)).expenses, base.expenses + 250, 'flat Misc Fee "Parking" 250 adds to Total Expenses');
+    await addRow(page, 'misc', { name: 'Props', units: 3, price: 100 });
+    j.eq((await readouts(page)).expenses, base.expenses + 550, 'unit Misc Fee "Props" 3 x 100 adds 300 more');
+    j.check(await page.eval(el(`row('Misc Fees').querySelector('.dual-badge').textContent.includes('850')`)), 'Misc Fees badge totals 850 (Food 300 + Parking 250 + Props 300)');
+    await j.shot('misc-added');
+    await page.click(el(`card('Parking').querySelector('.trash-btn')`), 'delete Parking');
+    await waitToast(page, 'Removed: Parking');
+    j.check(await page.eval(el(`!card('Parking')`)), 'Parking row is gone after delete');
+    await page.click(el(`card('Food / Crew Meals').querySelector('.trash-btn')`), 'delete Food');
+    j.eq((await readouts(page)).expenses, base.expenses, 'after deleting Parking and Food, Expenses back to baseline (Props 300 = Food 300)');
+
+    await switchMode(page, 'retail');
+    const r0 = await readouts(page);
+    await addRow(page, 'revenue', { name: 'Keychain', units: 4, price: 75 });
+    let r = await readouts(page);
+    j.eq([r.revenue - r0.revenue, r.expenses - r0.expenses], [300, 0], 'Revenue row "Keychain" 4 x 75 -> [Revenue delta, Expenses delta]');
+    j.eq(r.breakEven, 40, 'Break-Even drops to ceil((5800-300)/138)');
+    await page.click(el(`card('Magnet Add-ons').querySelector('.stepper-plus')`), 'Magnet Add-ons +');
+    j.eq((await readouts(page)).revenue, r.revenue + 50, 'Magnet Add-ons stepper adds 50 revenue');
+    await addRow(page, 'revenue', { name: 'Sponsorship', flat: 500 });
+    j.eq((await readouts(page)).revenue, r.revenue + 550, 'flat Revenue row "Sponsorship" adds 500');
+    await j.shot('revenue-added');
+    await page.click(el(`card('Keychain').querySelector('.trash-btn')`), 'delete Keychain');
+    await waitToast(page, 'Removed: Keychain');
+    j.eq((await readouts(page)).revenue, r.revenue + 250, 'deleting Keychain removes its 300');
+  },
+
+  async actions(j, url) {
+    const { page, browser } = j;
+    const origin = new URL(url).origin;
+    await browser.send('Browser.grantPermissions', {
+      origin, browserContextId: page.browserContextId,
+      permissions: ['clipboardReadWrite', 'clipboardSanitizedWrite'],
+    });
+    await openApp(page, url);
+
+    await page.click(el(`byText('.action-btn', 'Copy Text')`), 'Copy Text');
+    await waitToast(page, 'Summary copied');
+    const text = await page.eval('navigator.clipboard.readText()');
+    writeFileSync(join(j.dir, 'copied-report.txt'), text);
+    j.check(text.includes('LITRATO PACKAGE') && text.includes('₱11,500'), 'clipboard holds the Package report with Net ₱11,500', text.split('\n')[0]);
+
+    // Save Image has two user paths. Phones (and desktop Chrome) take the Web
+    // Share sheet; browsers without file sharing get a PNG download. The OS
+    // share sheet is the production boundary, so it is the one thing stubbed:
+    // the stub records the File the app hands over, exactly as a phone would.
+    const viewportCssH = await page.eval('innerHeight');
+    const checkPng = (buf, label) => {
+      const [w, h] = [buf.readUInt32BE(16), buf.readUInt32BE(20)];
+      j.check(buf.subarray(1, 4).toString() === 'PNG' && h > viewportCssH * 2, `${label}: PNG is full-length (taller than 2x the viewport)`, { w, h, viewportCssH });
+    };
+    j.check(await page.eval(`!!navigator.canShare?.({ files: [new File(['x'], 'a.png', { type: 'image/png' })] })`), 'this Chrome supports sharing files (phone path)');
+    await page.eval(`Object.defineProperty(navigator, 'share', { configurable: true, value: async (data) => {
+      const f = data.files[0];
+      const bytes = new Uint8Array(await f.arrayBuffer());
+      let bin = ''; for (const b of bytes) bin += String.fromCharCode(b);
+      window.__shared = { name: f.name, type: f.type, title: data.title, b64: btoa(bin) };
+    } })`);
+    await page.click(el(`byText('.action-btn', 'Save Image')`), 'Save Image (share path)');
+    await waitToast(page, 'Shared full report image!');
+    const shared = await page.eval('window.__shared');
+    j.check(shared.name.startsWith('Litrato_Profit_Report_package_') && shared.type === 'image/png', 'share sheet received Litrato_Profit_Report_package_*.png', shared.name);
+    const sharedPng = Buffer.from(shared.b64, 'base64');
+    writeFileSync(join(j.dir, 'shared-report.png'), sharedPng);
+    checkPng(sharedPng, 'shared image');
+    j.check(await page.eval(`!document.body.classList.contains('is-exporting-active')`), 'export mode is cleaned up after sharing');
+    await page.waitUntil(`!document.querySelector('.toast-msg.show')`, { timeoutMs: 5000 });
+
+    const downloads = join(j.dir, 'downloads');
+    mkdirSync(downloads, { recursive: true });
+    await browser.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: downloads, eventsEnabled: true, browserContextId: page.browserContextId });
+    await page.eval(`Object.defineProperty(navigator, 'canShare', { configurable: true, value: undefined })`);
+    const done = browser.waitFor('Browser.downloadProgress', (p) => p.state === 'completed' || p.state === 'canceled', 30000);
+    await page.click(el(`byText('.action-btn', 'Save Image')`), 'Save Image (download path)');
+    j.eq(await done.then((p) => p.state), 'completed', 'without Web Share, Save Image downloads a file');
+    await waitToast(page, 'Full image saved to downloads!');
+    await sleep(300);
+    const file = readdirSync(downloads).find((f) => f.endsWith('.png'));
+    j.check(file?.startsWith('Litrato_Profit_Report_package_'), 'download is named Litrato_Profit_Report_package_*.png', file);
+    checkPng(readFileSync(join(downloads, file)), 'downloaded image');
+    j.check(await page.eval(`!document.body.classList.contains('is-exporting-active')`), 'export mode is cleaned up after saving');
+
+    await page.fill(el(`row('Package Price').querySelector('input')`), 9000, 'Package Price');
+    await addRow(page, 'misc', { name: 'Parking', flat: 250 });
+    await switchMode(page, 'retail');
+    await page.fill(el(`row('Space Rental Fee').querySelector('input')`), 4000, 'Space Rental Fee');
+    await switchMode(page, 'package');
+    await page.click(el(`byText('.action-btn', 'Reset')`), 'Reset');
+    await waitToast(page, 'Reset Package Rental defaults');
+    j.eq((await readouts(page)).net, 11500, 'Reset restores Package defaults');
+    j.check(await page.eval(el(`!card('Parking')`)), 'Reset restores the default Misc Fee rows');
+    await switchMode(page, 'retail');
+    j.eq(await page.eval(el(`row('Space Rental Fee').querySelector('input').value`)), '4000', 'Reset is per-Mode: Retail Space Rental keeps 4000');
+    await j.shot('after-reset');
+  },
+
+  async navigation(j, url) {
+    const { page } = j;
+    await openApp(page, url);
+    const navBtn = (label) => el(`byText('nav.bottom-nav .bottom-nav-item', ${JSON.stringify(label)})`);
+    const current = () => page.eval(`document.querySelector('nav.bottom-nav [aria-current="page"]')?.textContent.trim()`);
+    j.eq(await current(), 'Calculator', 'bottom bar marks Calculator current on load');
+    await page.fill(el(`row('Package Price').querySelector('input')`), 17000, 'Package Price');
+
+    for (const [label, hash, heading] of [['Ledger', '#/ledger', 'Ledger'], ['Account', '#/account', 'Account']]) {
+      await page.click(navBtn(label), `nav ${label}`);
+      await page.waitUntil(`location.hash === ${JSON.stringify(hash)}`);
+      j.eq(await page.eval(`document.querySelector('.placeholder-title')?.textContent`), heading, `${label} tab shows its screen`);
+      j.eq(await current(), label, `${label} is aria-current`);
+      j.check(await page.eval(`!!document.querySelector('.profit-main-value').closest('[hidden]')`), `Calculator is hidden on ${label}`);
+      await j.shot(`route-${label.toLowerCase()}`);
+    }
+    await page.eval('history.back()');
+    await page.waitUntil(`location.hash === '#/ledger'`, { label: 'browser Back returns to Ledger' });
+    j.eq(await current(), 'Ledger', 'browser Back lands on Ledger');
+    await page.click(navBtn('Calculator'), 'nav Calculator');
+    await page.waitUntil(`location.hash === '#/calculator'`);
+    j.eq((await readouts(page)).revenue, 17000, 'Calculator kept the typed Package Price across navigation');
+
+    await page.goto(`${url}#/account`);
+    await page.reload();
+    await page.waitUntil(`!!document.querySelector('.placeholder-title')`);
+    j.eq(await current(), 'Account', 'deep link #/account opens Account');
+    await page.goto(`${url}#/nonsense`);
+    await page.reload();
+    await page.waitUntil(el(`visible(document.querySelector('.profit-main-value'))`), { label: 'unknown hash falls back to Calculator' });
+    j.eq(await current(), 'Calculator', 'unknown hash falls back to Calculator');
+  },
+
+  async autosave(j, url) {
+    if (!existsSync(join(APP_DIR, 'src/lib/persistence.ts'))) {
+      return { skipped: `no src/lib/persistence.ts in ${APP_DIR}; autosave ships with branch refactor/extract-calculations (d846c3e)` };
+    }
+    const KEY = 'litrato-calculator:calculator-state:v1';
+    const { page } = j;
+    await openApp(page, url);
+    await switchMode(page, 'retail');
+    await page.fill(el(`row('Space Rental Fee').querySelector('input')`), 4200, 'Space Rental Fee');
+    await addRow(page, 'misc', { name: 'Parking', flat: 250 });
+    await page.waitUntil(`(localStorage.getItem(${JSON.stringify(KEY)}) ?? '').includes('Parking')`, { label: 'debounced save wrote the row' });
+    const before = await readouts(page);
+    await page.reload();
+    await page.waitUntil(el(`visible(document.querySelector('.profit-main-value'))`));
+    const after = await readouts(page);
+    j.eq(after, before, 'after reload every readout and the active Mode match');
+    j.check(await page.eval(el(`!!card('Parking')`)), 'custom Misc Fee row survived reload');
+    await j.shot('after-reload');
+
+    await page.fill(el(`row('Space Rental Fee').querySelector('input')`), 4300, 'Space Rental Fee');
+    await page.reload();
+    await page.waitUntil(el(`visible(document.querySelector('.profit-main-value'))`));
+    j.eq(await page.eval(el(`row('Space Rental Fee').querySelector('input').value`)), '4300', 'an edit made <400ms before reload still persists (pagehide flush)');
+
+    await page.click(el(`byText('.action-btn', 'Reset')`), 'Reset');
+    await waitToast(page, 'Reset Retail Booth defaults');
+    await sleep(600); // past the 400ms autosave debounce
+    await page.reload();
+    await page.waitUntil(el(`visible(document.querySelector('.profit-main-value'))`));
+    j.eq((await readouts(page)).net, DEFAULTS.retail.net, 'Reset survives reload (Retail defaults restored)');
+
+    // Plant the corrupt value before the app's scripts run: writing it from the
+    // live page loses the race, because the app's pagehide flush overwrites it.
+    const { identifier } = await page.send('Page.addScriptToEvaluateOnNewDocument', {
+      source: `if (!sessionStorage.getItem('verify-corrupted')) { sessionStorage.setItem('verify-corrupted', '1'); localStorage.setItem(${JSON.stringify(KEY)}, '{not json'); }`,
+    });
+    await page.reload();
+    await page.send('Page.removeScriptToEvaluateOnNewDocument', { identifier });
+    await page.waitUntil(el(`visible(document.querySelector('.profit-main-value'))`), { label: 'app renders with corrupt storage' });
+    j.eq((await readouts(page)).net, DEFAULTS.package.net, 'corrupt stored value degrades to shipped defaults');
+  },
+
+  async pwa(j) {
+    const url = await serverUrl('preview');
+    const { page, browser } = j;
+    await openApp(page, url);
+    await page.waitUntil('!!navigator.serviceWorker.controller', { timeoutMs: 20000, label: 'service worker controls the page' });
+    j.check(true, 'service worker installed and controlling the page (clientsClaim)');
+    const manifest = await page.send('Page.getAppManifest');
+    const parsed = JSON.parse(manifest.data || '{}');
+    j.eq([parsed.name, parsed.display, parsed.start_url], ['Litrato Profit Calculator', 'standalone', '/'], 'manifest [name, display, start_url]');
+    const { installabilityErrors } = await page.send('Page.getInstallabilityErrors');
+    j.eq(installabilityErrors, [], 'Chrome reports no installability errors');
+    const caches = await page.eval('caches.keys()');
+    j.check(caches.some((c) => c.includes('precache')), 'Workbox precache exists', caches);
+
+    await page.send('Network.emulateNetworkConditions', { offline: true, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+    await page.reload();
+    await page.waitUntil(el(`visible(document.querySelector('.profit-main-value'))`), { timeoutMs: 15000, label: 'app opens offline' });
+    j.eq((await readouts(page)).net, DEFAULTS.package.net, 'offline reload renders a working Calculator');
+    await switchMode(page, 'retail');
+    j.eq((await readouts(page)).breakEven, 43, 'offline: Mode switch and arithmetic still work');
+    const font = await page.eval(`document.fonts.ready.then(() => document.fonts.check('16px Outfit'))`);
+    j.check(true, `offline Outfit font available: ${font} (informational: only cached after an online visit)`);
+    await j.shot('offline');
+    await page.send('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+  },
+
+  async 'mobile-320'(j, url) {
+    const { page } = j;
+    await openApp(page, url);
+    const overflow = () => page.eval(el(`(() => {
+      const vw = document.documentElement.clientWidth;
+      const offenders = [...document.querySelectorAll('button, input, .factor-row, .factor-row-dual, .custom-misc-card, .dashboard-card')]
+        .filter((e) => visible(e)).map((e) => ({ e, r: e.getBoundingClientRect() }))
+        .filter(({ r }) => r.right > vw + 0.5 || r.left < -0.5)
+        .map(({ e, r }) => (e.className || e.tagName) + ' ' + e.textContent.trim().slice(0, 24) + ' [' + Math.round(r.left) + ',' + Math.round(r.right) + ']');
+      return { scrollWidth: document.documentElement.scrollWidth, vw, offenders: offenders.slice(0, 8) };
+    })()`));
+    for (const width of [375, 320]) {
+      await page.viewport(width, 640);
+      await page.reload();
+      await page.waitUntil(el(`visible(document.querySelector('.profit-main-value'))`), { label: `Calculator at ${width}px` });
+      for (const mode of ['package', 'retail', 'percent']) {
+        await switchMode(page, mode);
+        const o = await overflow();
+        j.soft(o.scrollWidth <= width && o.offenders.length === 0, `${width}px ${mode}: no horizontal overflow`, o);
+        await j.shot(`${width}-${mode}`);
+      }
+      const nav = await page.eval(`(() => { const r = document.querySelector('nav.bottom-nav').getBoundingClientRect(); return { bottom: Math.round(r.bottom), innerHeight, width: Math.round(r.width) }; })()`);
+      j.soft(nav.bottom <= nav.innerHeight && nav.width <= width, `${width}px: bottom bar fully on screen`, nav);
+    }
+    await switchMode(page, 'retail');
+    const formTitles = () => page.eval(el(`[...document.querySelectorAll('.add-misc-form-box')].filter(visible).map((f) => f.querySelector('.form-box-title').textContent.trim())`));
+    await page.click(el(`byText('.add-misc-trigger-btn', 'Add Product / Revenue Item')`), 'open revenue form');
+    j.eq(await formTitles(), ['🎁 Add New Product / Revenue Item'], '320px: tapping Add Product opens the revenue form');
+    await page.click(el(`byText('.add-misc-trigger-btn', 'Add Misc Fee Item')`), 'open misc form');
+    j.eq((await formTitles()).length, 2, '320px: tapping Add Misc Fee opens the misc form too');
+    const miscForm = `[...document.querySelectorAll('.add-misc-form-box')].find((f) => f.textContent.includes('Add New Misc Fee Item'))`;
+    await page.click(el(`[...${miscForm}.querySelectorAll('.type-btn')].find((b) => b.textContent.includes('Units × Price'))`), 'misc units mode');
+    j.check(await page.eval(el(`${miscForm}.querySelector('.type-btn.active').textContent.includes('Units × Price') && !!${miscForm}.textContent.includes('Number of Units')`)), '320px: Units × Price is active and shows the units fields');
+    const o = await overflow();
+    j.soft(o.scrollWidth <= 320 && o.offenders.length === 0, '320px: open add-row forms do not overflow', o);
+    await j.shot('320-forms-open');
+    for (const label of ['Ledger', 'Account']) {
+      await page.click(el(`byText('nav.bottom-nav .bottom-nav-item', ${JSON.stringify(label)})`), label);
+      j.eq(await page.eval(`document.querySelector('.placeholder-title')?.textContent`), label, `320px: tapping ${label} opens its screen`);
+      const r = await overflow();
+      j.soft(r.scrollWidth <= 320, `320px ${label}: no horizontal overflow`, r);
+      await j.shot(`320-${label.toLowerCase()}`);
+    }
+  },
+
+  async provisioning(j) {
+    const out = join(j.dir, 'transcript.txt');
+    try {
+      execFileSync(join(SKILL_DIR, 'scripts/provision-drive.sh'), [APP_DIR, j.dir], { stdio: ['ignore', 'pipe', 'pipe'] });
+    } catch (e) {
+      writeFileSync(join(j.dir, 'driver-error.txt'), `${e.stdout ?? ''}\n${e.stderr ?? ''}`);
+      j.check(false, 'provision-drive.sh exited 0', (e.stdout?.toString() ?? '').split('\n').filter((l) => l.startsWith('FAIL')));
+    }
+    const results = readFileSync(join(j.dir, 'results.txt'), 'utf8').trim().split('\n');
+    for (const line of results) j.check(line.startsWith('PASS'), line.replace(/^(PASS|FAIL) /, ''));
+    j.check(existsSync(out), 'terminal transcript captured');
+  },
+};
+
+const NEEDS_DEV = new Set(['modes', 'steppers', 'line-items', 'actions', 'navigation', 'autosave', 'mobile-320']);
+
+// ── Main ──────────────────────────────────────────────────────────────────
+const only = opt('only', '').split(',').filter(Boolean);
+const unknown = only.filter((id) => !JOURNEYS[id]);
+if (unknown.length) {
+  console.error(`unknown journey(s): ${unknown.join(', ')}. Known: ${Object.keys(JOURNEYS).join(', ')}`);
+  process.exit(2);
+}
+const selected = only.length ? only : Object.keys(JOURNEYS);
+const externalUrl = opt('url');
+const chrome = await launchChrome({ headless: !flag('headed') });
+console.log(`chrome pid ${chrome.pid}; evidence -> ${RUN_DIR}`);
+const report = { started: new Date().toISOString(), appDir: APP_DIR, gitHead: '', journeys: {} };
+try { report.gitHead = execFileSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: APP_DIR }).toString().trim(); } catch { /* not a checkout */ }
+
+let failed = 0;
+try {
+  for (const id of selected) {
+    console.log(`\n▸ ${id}`);
+    const page = await openPage(chrome.browser, { isolated: id !== 'pwa' });
+    const j = new Journey(id, page);
+    j.browser = chrome.browser;
+    try {
+      const url = NEEDS_DEV.has(id) ? (externalUrl ?? await serverUrl('dev')) : undefined;
+      const res = await JOURNEYS[id](j, url);
+      const softFails = j.steps.filter((st) => !st.ok);
+      if (softFails.length) throw new Error(`${softFails.length} check(s) failed: ${softFails.map((st) => st.claim).join('; ')}`);
+      if (res?.skipped) {
+        console.log(`  SKIP ${res.skipped}`);
+        report.journeys[id] = { status: 'skipped', reason: res.skipped };
+      } else {
+        report.journeys[id] = { status: 'pass', steps: j.steps, shots: j.shots };
+      }
+    } catch (err) {
+      failed++;
+      await j.shot('failure').catch(() => {});
+      console.log(`  ERROR ${err.message}`);
+      report.journeys[id] = { status: 'fail', error: err.message, steps: j.steps, shots: j.shots };
+    }
+    writeFileSync(join(j.dir, 'console.log'), page.console.join('\n'));
+    await page.close();
+  }
+} finally {
+  await chrome.close();
+  if (!flag('keep-servers')) {
+    for (const p of started) { try { process.kill(-p.pid, 'SIGTERM'); } catch { /* gone */ } }
+  }
+  writeFileSync(join(RUN_DIR, 'report.json'), JSON.stringify(report, null, 2));
+}
+
+const summary = Object.entries(report.journeys).map(([id, r]) => `${r.status.toUpperCase().padEnd(7)} ${id}${r.reason ? ` (${r.reason})` : r.error ? ` (${r.error})` : ''}`);
+console.log(`\n${summary.join('\n')}\n\nevidence: ${RUN_DIR}`);
+process.exit(failed ? 1 : 0);
