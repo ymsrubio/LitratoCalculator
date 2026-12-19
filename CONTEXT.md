@@ -61,6 +61,13 @@ revenue scales with volume sold rather than being agreed in advance.
 
 ## Calculator
 
-The signed-out, no-account surface: enter numbers, see profit immediately,
-save nothing. It is the app's front door and must stay fully usable without
+The signed-out, no-account surface: enter numbers, see profit immediately, and
+create no record. It is the app's front door and must stay fully usable without
 signing in.
+
+Creating no record is not the same as forgetting. The Calculator remembers the
+in-progress numbers in the browser they were typed in, so closing the tab does
+not throw the work away. That memory is a draft and nothing more: it belongs to
+one browser, it does not survive a cleared cache, it is invisible from any other
+device, and it is not a **Job**. Exploration only becomes a business record when
+it is saved as a Job.
