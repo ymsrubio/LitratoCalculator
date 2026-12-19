@@ -58,7 +58,7 @@ Every journey lives in `scripts/verify.mjs` under `JOURNEYS`. Use the same vocab
 - **Actions.** `.action-btn` with the text `Copy Text`, `Save Image` or `Reset`. Feedback is `.toast-msg.show`.
 - **Navigation.** `nav.bottom-nav .bottom-nav-item` with the text `Calculator`, `Ledger` or `Account`. The active one has `aria-current="page"`. Routes are hashes: `#/calculator`, `#/ledger`, `#/account`.
 
-`page.click(expr)` scrolls the element into view instantly and converts to visual-viewport coordinates. It refuses the click if another element covers the point. `page.fill(expr, value)` clicks, selects, and types. Use these instead of `element.click()` or setting `.value`, so a step proves what a finger would do.
+`page.click(expr)` scrolls the element into view instantly. It refuses the click if another element covers the point. It then hovers to calibrate where Chrome's input events land, presses there, and fails with `click missed` unless a `pointerdown` reached the target. `page.fill(expr, value)` clicks, selects, and types. Use these instead of `element.click()` or setting `.value`, so a step proves what a finger would do.
 
 ## Evidence
 

@@ -165,9 +165,15 @@ export class Page {
 
   // Resolves a JS expression that yields an Element, scrolls it into view,
   // and clicks its centre with real mouse events (not element.click()).
+  //
+  // Input.dispatchMouseEvent does not take client coordinates under mobile
+  // emulation once the page overflows: at 320px Chrome pans the visual
+  // viewport (offsetTop 90 observed, client = sent + offset) and sometimes
+  // reports scale 0.877 that the mapping ignores. So start from
+  // client - offset, then calibrate: hover, read the clientX/clientY Chrome
+  // produced, correct, and only then press. A one-shot pointerdown listener
+  // proves the press reached the target.
   async click(elementExpr, label = elementExpr) {
-    // The app's CSS scrolls smoothly, so scroll instantly and measure on the
-    // next frame; then refuse to click if something else sits on that point.
     const box = await this.eval(`(async () => {
       const el = ${elementExpr};
       if (!el) return null;
@@ -176,19 +182,37 @@ export class Page {
       const r = el.getBoundingClientRect();
       const x = r.left + r.width / 2, y = r.top + r.height / 2;
       const hit = document.elementFromPoint(x, y);
-      // Input events land in visual-viewport space; a page wider than a
-      // mobile viewport is zoomed out, so convert from layout CSS pixels.
+      window.__verifyClick = { el, landed: null };
+      addEventListener('pointerdown', (e) => {
+        window.__verifyClick.landed = el.contains(e.target) ? 'target' : (e.target.className || e.target.tagName) + ' at ' + Math.round(e.clientX) + ',' + Math.round(e.clientY);
+      }, { capture: true, once: true });
       const vv = visualViewport;
-      return {
-        x: (x - vv.offsetLeft) * vv.scale, y: (y - vv.offsetTop) * vv.scale, w: r.width, h: r.height,
-        onTarget: !!hit && (hit === el || el.contains(hit)), hit: hit?.className || hit?.tagName,
-      };
+      return { x, y, w: r.width, h: r.height, vv: [vv.scale, vv.offsetLeft, vv.offsetTop].map((n) => Math.round(n * 1000) / 1000),
+        onTarget: !!hit && el.contains(hit), hit: hit?.className || hit?.tagName };
     })()`);
     if (!box) throw new Error(`click target not found: ${label}`);
     if (box.w === 0 || box.h === 0) throw new Error(`click target has no size: ${label}`);
     if (!box.onTarget) throw new Error(`click target is covered by "${box.hit}": ${label}`);
-    for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) {
-      await this.send('Input.dispatchMouseEvent', { type, x: box.x, y: box.y, button: 'left', clickCount: 1 });
+
+    const move = (x, y) => this.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+    let [sx, sy] = [box.x - box.vv[1], box.y - box.vv[2]];
+    let seen;
+    for (let i = 0; i < 4; i++) {
+      await move(0, 0);
+      await this.eval(`window.__verifyMove = null; addEventListener('mousemove', (e) => { window.__verifyMove = [e.clientX, e.clientY]; }, { capture: true, once: true })`);
+      await move(sx, sy);
+      seen = await this.eval('window.__verifyMove');
+      if (!seen) break;
+      const [ex, ey] = [box.x - seen[0], box.y - seen[1]];
+      if (Math.abs(ex) < 1 && Math.abs(ey) < 1) break;
+      [sx, sy] = [sx + ex, sy + ey];
+    }
+    for (const type of ['mousePressed', 'mouseReleased']) {
+      await this.send('Input.dispatchMouseEvent', { type, x: sx, y: sy, button: 'left', clickCount: 1 });
+    }
+    const landed = await this.eval('window.__verifyClick.landed');
+    if (landed !== 'target') {
+      throw new Error(`click missed: aimed at client ${Math.round(box.x)},${Math.round(box.y)}, sent ${Math.round(sx)},${Math.round(sy)}, last hover at ${seen?.map(Math.round)}, landed on ${landed ?? 'nothing'} (visualViewport scale,offsetLeft,offsetTop = ${box.vv}): ${label}`);
     }
     await sleep(60);
   }

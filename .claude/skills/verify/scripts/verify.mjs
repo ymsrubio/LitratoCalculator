@@ -50,8 +50,20 @@ const switchMode = async (page, mode) => {
   await page.click(el(`byText('.tab-btn', ${JSON.stringify(MODE_TAB[mode])})`), `Mode tab ${mode}`);
   await page.waitUntil(el(`document.querySelector('.tab-btn.active')?.textContent.includes(${JSON.stringify(MODE_TAB[mode])})`));
 };
-const waitToast = (page, text) =>
-  page.waitUntil(el(`document.querySelector('.toast-msg.show')?.textContent.includes(${JSON.stringify(text)})`), { label: `toast "${text}"` });
+// The app hides a toast on the previous toast's 2.5s timer, so a second
+// toast can vanish before a poll sees it. Record every message as it is shown
+// instead, from a MutationObserver installed before the app's own scripts.
+const TOAST_RECORDER = `document.addEventListener('DOMContentLoaded', () => {
+  window.__toasts = [];
+  new MutationObserver(() => {
+    const t = document.querySelector('.toast-msg.show')?.textContent.trim();
+    if (t && window.__toasts.at(-1) !== t) window.__toasts.push(t);
+  }).observe(document.documentElement, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['class'] });
+});`;
+const waitToast = async (page, text) => {
+  await page.waitUntil(`(window.__toasts ?? []).some((t) => t.includes(${JSON.stringify(text)}))`, { label: `toast "${text}"` });
+  await page.eval(`window.__toasts = window.__toasts.filter((t) => !t.includes(${JSON.stringify(text)}))`);
+};
 
 // Opens the Misc Fee or Revenue add form, fills it, and saves.
 async function addRow(page, kind, { name, flat, units, price }) {
@@ -137,6 +149,7 @@ const serverUrl = async (kind) => (servers[kind] ??= startServer(kind));
 
 // Opens the app and waits until the Calculator is usable, not just served.
 async function openApp(page, url) {
+  await page.send('Page.addScriptToEvaluateOnNewDocument', { source: TOAST_RECORDER });
   await page.viewport(390, 844);
   await page.goto(url);
   await page.waitUntil(el(`visible(document.querySelector('.profit-main-value')) && visible(document.querySelector('.actions-bar'))`), { label: 'Calculator rendered' });
@@ -416,14 +429,20 @@ const JOURNEYS = {
       j.soft(nav.bottom <= nav.innerHeight && nav.width <= width, `${width}px: bottom bar fully on screen`, nav);
     }
     await switchMode(page, 'retail');
+    const formTitles = () => page.eval(el(`[...document.querySelectorAll('.add-misc-form-box')].filter(visible).map((f) => f.querySelector('.form-box-title').textContent.trim())`));
     await page.click(el(`byText('.add-misc-trigger-btn', 'Add Product / Revenue Item')`), 'open revenue form');
+    j.eq(await formTitles(), ['🎁 Add New Product / Revenue Item'], '320px: tapping Add Product opens the revenue form');
     await page.click(el(`byText('.add-misc-trigger-btn', 'Add Misc Fee Item')`), 'open misc form');
-    await page.click(el(`byText('.add-misc-form-box .type-btn', 'Units × Price')`), 'units mode');
+    j.eq((await formTitles()).length, 2, '320px: tapping Add Misc Fee opens the misc form too');
+    const miscForm = `[...document.querySelectorAll('.add-misc-form-box')].find((f) => f.textContent.includes('Add New Misc Fee Item'))`;
+    await page.click(el(`[...${miscForm}.querySelectorAll('.type-btn')].find((b) => b.textContent.includes('Units × Price'))`), 'misc units mode');
+    j.check(await page.eval(el(`${miscForm}.querySelector('.type-btn.active').textContent.includes('Units × Price') && !!${miscForm}.textContent.includes('Number of Units')`)), '320px: Units × Price is active and shows the units fields');
     const o = await overflow();
     j.soft(o.scrollWidth <= 320 && o.offenders.length === 0, '320px: open add-row forms do not overflow', o);
     await j.shot('320-forms-open');
     for (const label of ['Ledger', 'Account']) {
       await page.click(el(`byText('nav.bottom-nav .bottom-nav-item', ${JSON.stringify(label)})`), label);
+      j.eq(await page.eval(`document.querySelector('.placeholder-title')?.textContent`), label, `320px: tapping ${label} opens its screen`);
       const r = await overflow();
       j.soft(r.scrollWidth <= 320, `320px ${label}: no horizontal overflow`, r);
       await j.shot(`320-${label.toLowerCase()}`);

@@ -27,3 +27,4 @@ Preconditions: shipped defaults. The harness grants clipboard permission and all
 
 - Headless Chrome on macOS reports that it can share files, so an unstubbed `navigator.share` hangs with no sheet to answer it. That is why the share sheet is the one stubbed boundary.
 - html-to-image logs `SecurityError: Failed to read the 'cssRules'` for the cross-origin Google Fonts stylesheet. The export still succeeds, so this console noise is not a failure.
+- Every toast hides on its own 2.5s timer, and a new toast does not reset the old one. A toast shown soon after another can disappear almost at once, as "Full image saved to downloads!" does after "Generating full report image...". That is a small real app quirk. The harness records every toast with a MutationObserver (`waitToast`) instead of polling for the visible one.
