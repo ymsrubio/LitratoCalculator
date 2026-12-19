@@ -129,7 +129,9 @@ async function startServer(kind) {
   const extraEnv = typeof variant === 'function' ? await variant() : (variant ?? {});
   if (kind === 'preview') {
     console.log('building for preview (npm run build)...');
-    execFileSync('npm', ['run', 'build'], { cwd: APP_DIR, stdio: ['ignore', 'pipe', 'pipe'] });
+    // Build production as it ships with sign-in switched off, whatever
+    // .env.local says. The pwa journey checks the SDK stays out of that build.
+    execFileSync('npm', ['run', 'build'], { cwd: APP_DIR, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, VITE_NEON_AUTH_URL: '' } });
   }
   const viteArgs = kind === 'preview' ? ['vite', 'preview'] : ['vite'];
   if (variant) viteArgs.push('--force');
@@ -360,9 +362,10 @@ const JOURNEYS = {
     await page.waitUntil(`/Sign-in isn't available yet/.test(document.querySelector('.placeholder-screen')?.innerText ?? '')`, { label: 'unconfigured Account screen' });
     const unconfigured = await accountText();
     j.check(/keep a calculation as a Quote/.test(unconfigured), 'unconfigured Account still explains what signing in unlocks', unconfigured);
-    j.check(/VITE_NEON_AUTH_URL is not set/.test(unconfigured), 'unconfigured Account names the missing setting for whoever set it up');
+    const screen = await page.eval('document.body.innerText');
+    j.check(!/VITE_|provisioning/i.test(screen), 'unconfigured Account shows no setup jargon (no VITE_ or provisioning anywhere on screen)', screen.match(/.*(VITE_|provisioning).*/i)?.[0]);
     j.check(await page.eval(`!document.querySelector('.placeholder-screen button')`), 'unconfigured Account offers no sign-in button');
-    j.check(!(await sdkLoaded()), 'unconfigured app never downloads the Neon Auth SDK');
+    j.check(!(await sdkLoaded()), 'unconfigured page never requests the Neon Auth SDK (the service worker side is checked in pwa)');
     await j.shot('account-unconfigured');
     await page.click(el(`byText('nav.bottom-nav .bottom-nav-item', 'Calculator')`), 'nav Calculator');
     j.eq((await readouts(page)).net, DEFAULTS.package.net, 'Calculator still works after visiting Account');
@@ -442,6 +445,25 @@ const JOURNEYS = {
     j.eq(installabilityErrors, [], 'Chrome reports no installability errors');
     const caches = await page.eval('caches.keys()');
     j.check(caches.some((c) => c.includes('precache')), 'Workbox precache exists', caches);
+    // The service worker's own downloads never show in the page's performance
+    // entries, so read what it precached. The Neon Auth SDK is recognised by
+    // its contents (Better Auth), not its file name, so a renamed chunk can't
+    // slip past. It must stay out: a build with sign-in off never runs it.
+    const precached = await page.eval(`(async () => {
+      const out = [];
+      for (const key of (await caches.keys()).filter((k) => k.includes('precache'))) {
+        const cache = await caches.open(key);
+        for (const req of await cache.keys()) {
+          const body = /\\.js(\\?|$)/.test(req.url) ? await (await cache.match(req)).text() : '';
+          out.push({ url: new URL(req.url).pathname, sdk: body.includes('better-auth') });
+        }
+      }
+      return out;
+    })()`);
+    j.check(precached.some((e) => /\/assets\/index-.*\.js$/.test(e.url)), 'precache holds the app bundle', precached.map((e) => e.url));
+    j.check(!precached.some((e) => e.sdk), 'service worker does not precache the Neon Auth SDK', precached.filter((e) => e.sdk).map((e) => e.url));
+    const pageSdk = await page.eval(`performance.getEntriesByType('resource').filter((r) => /neon-auth|neon[_/]auth/.test(r.name)).map((r) => r.name)`);
+    j.eq(pageSdk, [], 'production page requests no Neon Auth SDK chunk');
 
     await page.send('Network.emulateNetworkConditions', { offline: true, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
     await page.reload();

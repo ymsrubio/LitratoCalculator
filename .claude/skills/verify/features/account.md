@@ -4,7 +4,7 @@ The Account tab offers Google sign-in through Neon Auth (`src/lib/auth.ts`, `src
 
 ## Sub-features
 
-- `account-unconfigured`: with `VITE_NEON_AUTH_URL` unset, Account says sign-in isn't available, still explains what signing in unlocks, names the missing setting, and offers no button. The Neon Auth SDK is never downloaded.
+- `account-unconfigured`: with `VITE_NEON_AUTH_URL` unset, Account says sign-in isn't available, still explains what signing in unlocks, and offers no button. Nothing on screen mentions `VITE_` or provisioning: that's jargon for the app's end user, and `docs/provisioning.md` covers it for whoever sets the app up. The page never requests the Neon Auth SDK; the `pwa` journey checks the service worker doesn't precache it either.
 - `account-calculator-free`: the Calculator view contains no sign-in prompt, and it works after a visit to Account.
 - `account-signed-out`: with a configured URL, Account shows what signing in unlocks and a `Sign in with Google` button.
 - `account-unreachable`: when Neon Auth can't be reached, Account says so in plain words and keeps the button.
