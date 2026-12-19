@@ -224,6 +224,7 @@ const JOURNEYS = {
     let r = await readouts(page);
     j.eq([r.revenue - r0.revenue, r.expenses - r0.expenses], [300, 0], 'Revenue row "Keychain" 4 x 75 -> [Revenue delta, Expenses delta]');
     j.eq(r.breakEven, 40, 'Break-Even drops to ceil((5800-300)/138)');
+    j.eq(await page.eval(el(`card('Magnet Add-ons').querySelector('.dual-stepper-box input').value`)), '0', 'Magnet Add-ons stepper field shows its zero count');
     await page.click(el(`card('Magnet Add-ons').querySelector('.stepper-plus')`), 'Magnet Add-ons +');
     j.eq((await readouts(page)).revenue, r.revenue + 50, 'Magnet Add-ons stepper adds 50 revenue');
     await addRow(page, 'revenue', { name: 'Sponsorship', flat: 500 });
@@ -437,6 +438,12 @@ const JOURNEYS = {
     const miscForm = `[...document.querySelectorAll('.add-misc-form-box')].find((f) => f.textContent.includes('Add New Misc Fee Item'))`;
     await page.click(el(`[...${miscForm}.querySelectorAll('.type-btn')].find((b) => b.textContent.includes('Units × Price'))`), 'misc units mode');
     j.check(await page.eval(el(`${miscForm}.querySelector('.type-btn.active').textContent.includes('Units × Price') && !!${miscForm}.textContent.includes('Number of Units')`)), '320px: Units × Price is active and shows the units fields');
+    const boxes = await page.eval(el(`Object.fromEntries([...${miscForm}.querySelectorAll('.form-field-group')].filter((g) => g.querySelector('input[type=number]')).map((g) => {
+      const input = g.querySelector('input');
+      const s = getComputedStyle(input.closest('.factor-input-wrapper') ?? input);
+      return [g.querySelector('.form-field-label').textContent.trim(), s.borderTopStyle + ' ' + s.borderTopWidth];
+    }))`));
+    j.soft(Object.keys(boxes).length === 2 && Object.values(boxes).every((b) => !b.startsWith('none') && parseFloat(b.split(' ')[1]) > 0), '320px: Number of Units and Price per Unit both have a visible box', boxes);
     const o = await overflow();
     j.soft(o.scrollWidth <= 320 && o.offenders.length === 0, '320px: open add-row forms do not overflow', o);
     await j.shot('320-forms-open');
