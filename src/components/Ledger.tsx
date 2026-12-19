@@ -2,7 +2,7 @@ import { NotebookText } from 'lucide-react';
 
 /**
  * Honest placeholder for the Ledger (CONTEXT.md § Ledger): the chronological
- * history of a user's Jobs, totalled by month. There is no account system
+ * history of a user's Jobs and Business Costs, with profit totalled by month. There is no account system
  * yet (that's issue #16 and friends), so this explains what will appear here
  * and why it needs an Account, rather than showing a blank page or faking a
  * preview of data that doesn't exist.
@@ -14,11 +14,17 @@ function Ledger() {
       <div className="placeholder-art" aria-hidden="true">
         <NotebookText size={36} />
       </div>
-      <p className="placeholder-lead">Your Job history will live here.</p>
+      <p className="placeholder-lead">Your Jobs and Business Costs will live here.</p>
       <p className="placeholder-body">
-        Every Job you save from the Calculator — Package Rental, Retail Booth, or
-        Percentage Cut — will appear here in order, with your earnings totalled
-        by month, so you can see how the business is actually doing over time.
+        A Job is an event that really happened. You log it afterwards, from its
+        Quote or on its own. Business Costs are what you spend on the business
+        itself, like equipment, repairs, and supplies.
+      </p>
+      <p className="placeholder-body">
+        Each month, the Ledger adds up your Jobs' profit and takes away your
+        Business Costs, so you can see how the business is really doing. For a
+        Job that began as a Quote, you'll also see how it turned out compared
+        with what you expected.
       </p>
       <p className="placeholder-body placeholder-note">
         The Ledger needs an Account so it can follow you to every device and
