@@ -249,8 +249,9 @@ describe('listQuotes', () => {
   });
 
   it('reads a missing or null breakdown field as 0, so older Quotes survive a new field', async () => {
-    const { staffCost: _dropped, ...older } = figures.breakdown;
-    const { repo } = setup(() => json([row({ breakdown: { ...older, printsCost: null } })]));
+    const older: Record<string, unknown> = { ...figures.breakdown, printsCost: null };
+    delete older.staffCost;
+    const { repo } = setup(() => json([row({ breakdown: older })]));
     const result = await repo.listQuotes();
     expect(result.ok && result.value[0].figures.breakdown).toEqual({ ...figures.breakdown, staffCost: 0, printsCost: 0 });
   });
@@ -266,8 +267,9 @@ describe('listQuotes', () => {
 const jobDraft: JobDraft = { name: ' Reyes debut ', jobDate: toIsoDate('2026-12-19')!, inputs, figures };
 
 function jobRow(overrides: Record<string, unknown> = {}) {
-  const { event_date: _eventDate, ...rest } = row({ id: 'j1', name: 'Reyes debut' });
-  return { ...rest, job_date: '2026-12-19', ...overrides };
+  const base: Record<string, unknown> = { ...row({ id: 'j1', name: 'Reyes debut' }), job_date: '2026-12-19' };
+  delete base.event_date;
+  return { ...base, ...overrides };
 }
 
 describe('saveJob', () => {

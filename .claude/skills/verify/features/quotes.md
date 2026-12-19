@@ -1,6 +1,6 @@
 # Save a Quote and the Upcoming list
 
-Signed in, the Calculator's `Save as Quote` keeps the current calculation as a Quote with a name and an event date, and the Ledger lists Quotes under `Upcoming` (issue #17). The UI is in `src/components/SaveQuote.tsx` and `src/components/UpcomingQuotes.tsx`. All data access goes through `src/lib/repository.ts`. `src/hooks/useQuotes.ts` returns null unless both `VITE_NEON_AUTH_URL` and `VITE_NEON_DATA_API_URL` are valid, and null hides every piece of Quote UI.
+Signed in, the Calculator's `Save as Quote` keeps the current calculation as a Quote with a name and an event date, and the Ledger lists Quotes under `Upcoming` (issue #17). The UI is in `src/components/SaveSheet.tsx` (shared with Jobs) and `src/components/UpcomingQuotes.tsx`. All data access goes through `src/lib/repository.ts`. `src/hooks/useQuotes.ts` returns null unless both `VITE_NEON_AUTH_URL` and `VITE_NEON_DATA_API_URL` are valid, and null hides every piece of Quote UI.
 
 ## Sub-features
 
@@ -24,5 +24,5 @@ Signed in, the Calculator's `Save as Quote` keeps the current calculation as a Q
 
 ## Not covered
 
-- Real Neon: the JWT Neon Auth issues, the Data API accepting it, and RLS on Neon itself. RLS is proved against real Postgres (PGlite) in `db/quotes-rls.test.ts` by `npm test`. The live path needs Yuan's setup: apply `db/migrations/0001_quotes.sql`, set both URLs, sign in, save a Quote, and see it under Upcoming on a second device.
+- Real Neon: the JWT Neon Auth issues, the Data API accepting it, and RLS on Neon itself. RLS is proved against real Postgres (PGlite) in `db/quotes-rls.test.ts` and `db/anonymous-rls.test.ts` by `npm test`. The live path needs Yuan's setup: apply `db/migrations/0001_quotes.sql` and `0002_jobs.sql`, set both URLs, sign in, save a Quote, and see it under Upcoming on a second device.
 - The fake server trusts any request that carries its JWT. It does not model expiry or refresh.

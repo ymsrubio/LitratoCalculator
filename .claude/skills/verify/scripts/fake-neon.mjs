@@ -1,13 +1,14 @@
-// A stand-in for Neon Auth and the Neon Data API, for the quotes journey only.
+// A stand-in for Neon Auth and the Neon Data API, for the quotes and jobs journeys.
 // It lets the real app and the real @neon/auth SDK run signed in or signed out
 // without Yuan's Neon project or a Google account. It proves the app's side of
 // the contract (what it sends, how it reacts); RLS itself is proved against
-// real Postgres in db/quotes-rls.test.ts, never here.
+// real Postgres in db/*-rls.test.ts, never here.
 //
 // Paths:
 //   /signed-in/auth/get-session   a session with a JWT (set-auth-jwt header)
 //   /signed-out/auth/get-session  no session
 //   /db/rest/v1/quotes            GET lists, POST saves (PostgREST shape)
+//   /db/rest/v1/jobs              the same, ordered by job_date
 import { createServer } from 'node:http';
 
 const b64url = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
@@ -16,7 +17,7 @@ export const FAKE_SUB = 'verify-user';
 export const FAKE_JWT = `${b64url({ alg: 'EdDSA', typ: 'JWT' })}.${b64url({ sub: FAKE_SUB, exp: Math.floor(Date.now() / 1000) + 3600 })}.c2ln`;
 
 export async function startFakeNeon() {
-  const state = { quotes: [], requests: [], failNextPost: false };
+  const state = { quotes: [], jobs: [], requests: [], failNextPost: false };
 
   const server = createServer(async (req, res) => {
     const origin = req.headers.origin ?? '*';
@@ -50,10 +51,13 @@ export async function startFakeNeon() {
         },
       }, { 'set-auth-jwt': FAKE_JWT });
     }
-    if (url.pathname === '/db/rest/v1/quotes') {
+    const table = { '/db/rest/v1/quotes': ['quotes', 'event_date', 'q'], '/db/rest/v1/jobs': ['jobs', 'job_date', 'j'] }[url.pathname];
+    if (table) {
+      const [name, dateColumn, prefix] = table;
+      const rows = state[name];
       if (req.headers.authorization !== `Bearer ${FAKE_JWT}`) return json(401, { message: 'JWT required' });
       if (req.method === 'GET') {
-        const sorted = [...state.quotes].sort((a, b) => b.event_date.localeCompare(a.event_date) || b.created_at.localeCompare(a.created_at));
+        const sorted = [...rows].sort((a, b) => b[dateColumn].localeCompare(a[dateColumn]) || b.created_at.localeCompare(a.created_at));
         return json(200, sorted);
       }
       if (req.method === 'POST') {
@@ -61,9 +65,9 @@ export async function startFakeNeon() {
           state.failNextPost = false;
           return json(503, { message: 'unavailable' });
         }
-        // Mirrors the migration: the owner comes from the JWT, never the body.
-        const row = { ...JSON.parse(body), id: `q-${state.quotes.length + 1}`, user_id: FAKE_SUB, created_at: new Date().toISOString() };
-        state.quotes.push(row);
+        // Mirrors the migrations: the owner comes from the JWT, never the body.
+        const row = { ...JSON.parse(body), id: `${prefix}-${rows.length + 1}`, user_id: FAKE_SUB, created_at: new Date().toISOString() };
+        rows.push(row);
         return json(201, [row]);
       }
     }

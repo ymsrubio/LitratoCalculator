@@ -595,7 +595,7 @@ const JOURNEYS = {
     await page.click(el(`byText('dialog.quote-sheet button', 'Save Quote')`), 'Save Quote (empty)');
     await page.waitUntil(`/Give the Quote a name/.test(document.querySelector('dialog.quote-sheet')?.innerText ?? '')`, { label: 'name required message' });
     j.check(true, 'an empty name is refused with a plain message');
-    await page.fill(el(`document.querySelector('dialog.quote-sheet input[name=quote-name]')`), 'Cruz wedding', 'Quote name');
+    await page.fill(el(`document.querySelector('dialog.quote-sheet input[name=record-name]')`), 'Cruz wedding', 'Quote name');
     await typeDate('03142027');
     j.eq(await page.eval(`document.querySelector('dialog.quote-sheet input[type=date]').value`), '2027-03-14', 'event date entered');
     await j.shot('signed-in-form');
@@ -633,6 +633,111 @@ const JOURNEYS = {
     const sheet = await page.eval(`(() => { const r = document.querySelector('dialog.quote-sheet[open]').getBoundingClientRect(); return { left: r.left, right: r.right, width: document.documentElement.scrollWidth }; })()`);
     j.check(sheet.left >= 0 && sheet.right <= 320 && sheet.width <= 320, '320px: the Save sheet fits the screen', sheet);
     await j.shot('sheet-320');
+  },
+
+  async jobs(j) {
+    const { page } = j;
+    const nav = (label) => page.click(el(`byText('nav.bottom-nav .bottom-nav-item', ${JSON.stringify(label)})`), `nav ${label}`);
+    const sheetText = () => page.eval(`document.querySelector('dialog.quote-sheet[open]')?.innerText ?? ''`);
+    const actionLabels = () => page.eval(el(`[...document.querySelectorAll('.actions-bar > button')].filter(visible).map((b) => b.textContent.trim())`));
+    const onCalculator = () => page.eval(el(`visible(document.querySelector('.profit-main-value'))`));
+    const logJob = async () => {
+      await nav('Ledger');
+      await page.click(el(`byText('.log-job-btn', 'Log a Job')`), 'Log a Job');
+      await page.waitUntil(el(`visible(document.querySelector('.job-entry-banner'))`), { label: 'Job-entry banner' });
+    };
+    const typeDate = async (mmddyyyy) => {
+      await page.eval(`document.querySelector('dialog.quote-sheet input[type=date]').focus()`);
+      for (const ch of mmddyyyy) {
+        await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: ch, text: ch, unmodifiedText: ch });
+        await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: ch });
+      }
+    };
+
+    // 1. Sign-in unset: no way to log a Job anywhere.
+    await openApp(page, await serverUrl('dev-auth-unconfigured'));
+    j.check(await page.eval(`!document.querySelector('.job-entry-banner, .save-job-btn')`), 'unconfigured: the Calculator has no Job-entry banner or Save Job');
+    await nav('Ledger');
+    j.check(await page.eval(`!document.querySelector('.log-job, .log-job-btn')`), 'unconfigured: the Ledger has no Log a Job');
+
+    // 2. Signed out: Log a Job opens Job entry, and Save Job offers sign-in.
+    const fake = await fakeNeon();
+    const dbBefore = fake.state.requests.filter((r) => r.path.startsWith('/db/')).length;
+    await openApp(page, await serverUrl('dev-quotes-signed-out'));
+    await logJob();
+    await page.waitUntil(`!document.querySelector('.save-job-btn')?.disabled`, { label: 'Save Job enabled once sign-in is known' });
+    await page.click(el(`document.querySelector('.save-job-btn')`), 'Save Job (signed out)');
+    await page.waitUntil(`!!document.querySelector('dialog.quote-sheet[open]')`, { label: 'sheet open' });
+    const signedOut = await sheetText();
+    j.check(/Sign in to log Jobs/.test(signedOut) && /Sign in with Google/.test(signedOut), 'signed out: Save Job offers sign-in, not an error', signedOut);
+    await page.click(el(`byText('dialog.quote-sheet button', 'Not now')`), 'Not now');
+    j.eq(fake.state.requests.filter((r) => r.path.startsWith('/db/')).length, dbBefore, 'signed out: no request reaches the Data API');
+
+    // 3. Signed in: Log a Job → Job entry, clearly not a Quote.
+    await openApp(page, await serverUrl('dev-quotes-signed-in'));
+    await page.waitUntil(`!document.querySelector('.save-quote-btn')?.disabled`, { label: 'signed in' });
+    await logJob();
+    j.check(await onCalculator(), 'Log a Job opens the Calculator');
+    const banner = await page.eval(`document.querySelector('.job-entry-banner').innerText`);
+    j.check(/Logging a Job/.test(banner) && /not saved as a Quote/.test(banner), 'Job entry is labelled as logging a Job, not a Quote', banner);
+    j.eq(await actionLabels(), ['Save Job', 'Copy Text', 'Save Image', 'Reset'], 'Job entry: Save Job takes the place of Save as Quote');
+    const label = () => page.eval(`document.querySelector('.profit-main-label').textContent`);
+    j.check(!/ESTIMATED/.test(await label()), 'Job entry: the profit readout is not called estimated', await label());
+    await j.shot('job-entry');
+
+    // Cancel leaves Job entry and brings Save as Quote back.
+    await page.click(el(`byText('.job-entry-banner button', 'Cancel')`), 'Cancel Job entry');
+    await page.waitUntil(`!document.querySelector('.job-entry-banner')`, { label: 'banner gone' });
+    j.eq(await actionLabels(), ['Save as Quote', 'Copy Text', 'Save Image', 'Reset'], 'Cancel returns the Calculator to saving Quotes');
+    j.check(/ESTIMATED NET PROFIT/.test(await label()), 'outside Job entry the readout is estimated again', await label());
+
+    // Log the Job's real figures: Retail Booth with an extra custom row.
+    await logJob();
+    await switchMode(page, 'retail');
+    await addRow(page, 'misc', { name: 'Parking', flat: 250 });
+    const shown = await readouts(page);
+    await page.click(el(`document.querySelector('.save-job-btn')`), 'Save Job');
+    await page.waitUntil(`!!document.querySelector('dialog.quote-sheet[open] form')`, { label: 'Job form open' });
+    const form = await sheetText();
+    j.check(/Log this Job/.test(form) && /Retail Booth/.test(form) && !/Quote/.test(form), 'the Job sheet names the Mode and never says Quote', form);
+    const today = await page.eval(`(() => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); })()`);
+    j.eq(await page.eval(`document.querySelector('dialog.quote-sheet input[type=date]').value`), today, "the Job date starts at today's date");
+    await page.click(el(`byText('dialog.quote-sheet button', 'Save Job')`), 'Save Job (no name)');
+    await page.waitUntil(`/Give the Job a name/.test(document.querySelector('dialog.quote-sheet')?.innerText ?? '')`, { label: 'name required message' });
+    await page.fill(el(`document.querySelector('dialog.quote-sheet input[name=record-name]')`), 'Reyes debut', 'Job name');
+    await typeDate('12192026');
+    j.eq(await page.eval(`document.querySelector('dialog.quote-sheet input[type=date]').value`), '2026-12-19', 'Job date entered');
+    await j.shot('job-form');
+
+    fake.state.failNextPost = true;
+    await page.click(el(`byText('dialog.quote-sheet button', 'Save Job')`), 'Save Job (server fails)');
+    await page.waitUntil(`/Job was not saved/.test(document.querySelector('dialog.quote-sheet [role=alert]')?.textContent ?? '')`, { label: 'failure message' });
+    j.check(await page.eval(`!!document.querySelector('dialog.quote-sheet[open]') && !!document.querySelector('.job-entry-banner')`), 'a failed save keeps the sheet open and stays in Job entry');
+    j.eq(fake.state.jobs.length, 0, 'a failed save stored nothing');
+
+    const quotesBefore = fake.state.quotes.length;
+    await page.click(el(`byText('dialog.quote-sheet button', 'Save Job')`), 'Save Job');
+    await waitToast(page, 'Logged Job: Reyes debut');
+    j.check(await page.eval(`!document.querySelector('dialog.quote-sheet[open]') && !document.querySelector('.job-entry-banner')`), 'a good save closes the sheet, shows a toast and leaves Job entry');
+    j.eq(fake.state.quotes.length, quotesBefore, 'logging a Job saves no Quote');
+    const post = fake.state.requests.filter((r) => r.method === 'POST' && r.path === '/db/rest/v1/jobs').at(-1);
+    const sent = JSON.parse(post.body);
+    j.eq(post.headers.authorization, `Bearer ${FAKE_JWT}`, 'the save carries the Neon Auth JWT');
+    j.check(!('user_id' in sent) && !('quote_id' in sent), 'the save sends no user id and no Quote', Object.keys(sent));
+    j.eq([sent.name, sent.job_date, sent.mode, sent.inputs.mode], ['Reyes debut', '2026-12-19', 'retail', 'retail'], 'the Job records name, date and Mode');
+    j.eq([sent.gross_revenue, sent.total_expenses, sent.net_profit], [shown.revenue, shown.expenses, shown.net], 'the Job records the figures on screen');
+    j.check(sent.inputs.miscFees.some((r) => r.name === 'Parking' && r.amount === 250) && Array.isArray(sent.inputs.revenueItems), 'the Job records every input, custom rows included', sent.inputs.miscFees.map((r) => r.name));
+    j.eq(await actionLabels(), ['Save as Quote', 'Copy Text', 'Save Image', 'Reset'], 'after logging, Save as Quote is back');
+
+    // 320px: the banner and the Ledger's Log a Job fit.
+    await page.viewport(320, 700);
+    await logJob();
+    const width = await page.eval('document.documentElement.scrollWidth');
+    j.check(width <= 320, '320px: Job entry has no horizontal overflow', width);
+    await j.shot('job-entry-320');
+    await nav('Ledger');
+    j.check((await page.eval('document.documentElement.scrollWidth')) <= 320, '320px: the Ledger with Log a Job has no horizontal overflow');
+    await j.shot('ledger-320');
   },
 
   async provisioning(j) {

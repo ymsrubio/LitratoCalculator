@@ -38,6 +38,7 @@ The shipped defaults below are the baseline every journey asserts against. They 
 - [Bottom navigation](./navigation.md) covers the Calculator, Ledger and Account destinations.
 - [Account and Google sign-in](./account.md) covers the Account screen's unconfigured, signed-out and failed-sign-in states.
 - [Save a Quote and the Upcoming list](./quotes.md) covers Save as Quote signed in and signed out, the Upcoming list, and that none of it shows while sign-in is unset.
+- [Log a Job](./jobs.md) covers Log a Job on the Ledger, the Calculator's Job-entry state, Save Job signed in and signed out, and that none of it shows while sign-in is unset.
 - [Install and offline](./pwa.md) covers the PWA manifest, the service worker, and an offline reload.
 - [Narrow phones](./mobile-320.md) covers layout at 375px and 320px wide.
 - [Provisioning wizard](./provisioning.md) covers `scripts/provision.sh` in a terminal.

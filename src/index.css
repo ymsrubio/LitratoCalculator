@@ -1097,11 +1097,11 @@ body.is-exporting-active .trash-btn,
 /* Save as Quote (issue #17). Shown only when Quotes can work, as a full-width
    secondary action above the three report actions: Copy Text stays the one
    primary button (design.md § Component rules). */
-.save-quote-btn {
+.save-record-btn {
   grid-column: 1 / -1;
 }
 
-.save-quote-btn:disabled {
+.save-record-btn:disabled {
   opacity: 0.6;
   cursor: default;
 }
@@ -1247,4 +1247,60 @@ body.is-exporting-active .trash-btn,
   flex-shrink: 0;
   font-size: var(--text-lg);
   font-weight: 700;
+}
+
+/* Logging a Job (issue #28): the Ledger's way in, and the banner that keeps
+   the Calculator's Job-entry state from being mistaken for a Quote. */
+.log-job {
+  width: 100%;
+  max-width: 480px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  text-align: left;
+}
+
+.log-job-btn {
+  min-height: 48px;
+}
+
+.log-job-note {
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+  line-height: 1.5;
+}
+
+.job-entry-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin: 0 0 var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  background: var(--surface-card);
+  border: 2px solid var(--brand);
+  border-radius: 14px;
+  text-align: left;
+}
+
+.job-entry-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+  line-height: 1.4;
+}
+
+.job-entry-title {
+  font-size: var(--text-base);
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.job-entry-cancel {
+  flex: 0 0 auto;
+  min-height: 44px;
+  padding: 0 var(--space-3);
 }

@@ -2,31 +2,35 @@ import { useRef, useState, type FormEvent } from 'react';
 import { BookmarkPlus } from 'lucide-react';
 import type { Quotes } from '../hooks/useQuotes';
 import type { CalculationInputs, CalculationResult } from '../lib/calculate';
-import {
-  FORM_PROBLEM_TEXT,
-  MODE_LABELS,
-  QUOTE_NAME_MAX,
-  readQuoteForm,
-  saveErrorText,
-} from '../lib/quotes';
+import { MODE_LABELS } from '../lib/quotes';
+import type { IsoDate, Result } from '../lib/repository';
+import { RECORD_NAME_MAX, readSaveForm, saveErrorText, type SaveCopy } from '../lib/save-form';
 
 interface Props {
   quotes: Quotes;
+  /** Every word the button and sheet show: QUOTE_SAVE_COPY or JOB_SAVE_COPY. */
+  copy: SaveCopy;
+  triggerClassName: string;
   inputs: CalculationInputs;
   figures: CalculationResult;
   formatMoney: (value: number) => string;
+  /** The date field's starting value; blank when omitted. */
+  initialDate?: () => string;
+  /** Saves through the repository; resolves to the saved record's name. */
+  save: (form: { name: string; date: IsoDate }) => Promise<Result<{ name: string }>>;
   onSaved: (name: string) => void;
 }
 
 /**
- * The Calculator's Save button and its sheet (issue #17). Signed in, it keeps
- * the current calculation as a Quote with a name and event date. Signed out,
- * it offers sign-in rather than an error. Rendered only when Quotes can work.
+ * A Calculator button and its sheet that keep the numbers on screen as a
+ * record: a Quote (issue #17) or a Job (issue #28). Signed in, it asks for a
+ * name and a date and saves; signed out, it offers sign-in rather than an
+ * error. Rendered only when Quotes and Jobs can work.
  */
-function SaveQuote({ quotes, inputs, figures, formatMoney, onSaved }: Props) {
+function SaveSheet({ quotes, copy, triggerClassName, inputs, figures, formatMoney, initialDate, save, onSaved }: Props) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [name, setName] = useState('');
-  const [eventDate, setEventDate] = useState('');
+  const [date, setDate] = useState(() => initialDate?.() ?? '');
   const [problem, setProblem] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -41,24 +45,24 @@ function SaveQuote({ quotes, inputs, figures, formatMoney, onSaved }: Props) {
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (saving) return;
-    const form = readQuoteForm(name, eventDate);
+    const form = readSaveForm(name, date);
     if (!form.ok) {
-      setProblem(FORM_PROBLEM_TEXT[form.problem]);
+      setProblem(copy.problems[form.problem]);
       return;
     }
     setProblem(null);
     setSaving(true);
-    // The figures are the ones on screen, from src/lib/calculate.ts, so the
-    // Quote stores exactly what the user saw.
-    const result = await quotes.repository.saveQuote({ name: form.name, eventDate: form.eventDate, inputs, figures });
+    // The figures saved are the ones on screen, from src/lib/calculate.ts, so
+    // the record stores exactly what the user saw.
+    const result = await save({ name: form.name, date: form.date });
     setSaving(false);
     if (!result.ok) {
-      setProblem(saveErrorText(result.error));
+      setProblem(saveErrorText(result.error, copy.noun));
       return;
     }
     dialogRef.current?.close();
     setName('');
-    setEventDate('');
+    setDate(initialDate?.() ?? '');
     onSaved(result.value.name);
   };
 
@@ -68,44 +72,44 @@ function SaveQuote({ quotes, inputs, figures, formatMoney, onSaved }: Props) {
     <>
       <button
         type="button"
-        className="action-btn btn-success save-quote-btn"
+        className={`action-btn btn-success save-record-btn ${triggerClassName}`}
         onClick={open}
         disabled={quotes.access === 'checking'}
         aria-busy={quotes.access === 'checking'}
       >
         <BookmarkPlus size={18} />
-        <span>Save as Quote</span>
+        <span>{copy.trigger}</span>
       </button>
 
       <dialog ref={dialogRef} className="quote-sheet" aria-labelledby="quote-sheet-title" onCancel={(e) => saving && e.preventDefault()}>
         {quotes.access === 'signed-in' ? (
           <form className="quote-sheet-body" onSubmit={submit} noValidate>
-            <h2 id="quote-sheet-title" className="quote-sheet-title">Save as Quote</h2>
+            <h2 id="quote-sheet-title" className="quote-sheet-title">{copy.title}</h2>
             <p className="quote-sheet-summary">
-              {MODE_LABELS[inputs.mode]} · Expected profit{' '}
+              {MODE_LABELS[inputs.mode]} · {copy.profitLabel}{' '}
               <strong className={profitClass}>{formatMoney(figures.netProfit)}</strong>
             </p>
             <label className="form-field-group">
-              <span className="form-field-label">Quote name</span>
+              <span className="form-field-label">{copy.nameLabel}</span>
               <input
                 className="form-text-input"
-                name="quote-name"
+                name="record-name"
                 value={name}
-                maxLength={QUOTE_NAME_MAX}
-                placeholder="e.g. Cruz wedding"
+                maxLength={RECORD_NAME_MAX}
+                placeholder={copy.namePlaceholder}
                 autoComplete="off"
                 onChange={(e) => setName(e.target.value)}
                 disabled={saving}
               />
             </label>
             <label className="form-field-group">
-              <span className="form-field-label">Event date</span>
+              <span className="form-field-label">{copy.dateLabel}</span>
               <input
                 className="form-text-input"
                 type="date"
-                name="quote-event-date"
-                value={eventDate}
-                onChange={(e) => setEventDate(e.target.value)}
+                name="record-date"
+                value={date}
+                onChange={(e) => setDate(e.target.value)}
                 disabled={saving}
               />
             </label>
@@ -113,18 +117,14 @@ function SaveQuote({ quotes, inputs, figures, formatMoney, onSaved }: Props) {
             <div className="form-actions-row">
               <button type="button" className="form-btn-cancel" onClick={close} disabled={saving}>Cancel</button>
               <button type="submit" className="form-btn-save" disabled={saving}>
-                {saving ? 'Saving…' : 'Save Quote'}
+                {saving ? 'Saving…' : copy.submit}
               </button>
             </div>
           </form>
         ) : (
           <div className="quote-sheet-body">
-            <h2 id="quote-sheet-title" className="quote-sheet-title">Sign in to save Quotes</h2>
-            <p className="quote-sheet-text">
-              A Quote keeps this calculation for an upcoming event, in your
-              Account, so it's there on any phone you sign in on. Your numbers
-              stay on this phone while you sign in.
-            </p>
+            <h2 id="quote-sheet-title" className="quote-sheet-title">{copy.signInTitle}</h2>
+            <p className="quote-sheet-text">{copy.signInText}</p>
             <div className="form-actions-row">
               <button type="button" className="form-btn-cancel" onClick={close}>Not now</button>
               <button type="button" className="form-btn-save" onClick={quotes.signIn}>Sign in with Google</button>
@@ -136,4 +136,4 @@ function SaveQuote({ quotes, inputs, figures, formatMoney, onSaved }: Props) {
   );
 }
 
-export default SaveQuote;
+export default SaveSheet;
