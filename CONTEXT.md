@@ -12,17 +12,46 @@ logged after the fact to capture what was really earned.
 Every Job is logged under exactly one **Mode**, and regardless of Mode it always
 resolves to the same four figures: gross revenue, total expenses, net profit,
 and margin. This is what makes Jobs of different Modes comparable and summable
-in the **Ledger**.
+in the **Ledger**. A Job's "total expenses" are only the costs of that one
+engagement; costs of running the business as a whole are **Business Costs**.
 
-A Job is explicitly *not* a what-if. Exploring hypothetical pricing before
-quoting a client is what the **Calculator** is for, and that exploration is
-discarded unless it is saved as a Job.
+A Job is explicitly *not* a what-if. A prediction made before the event is a
+**Quote**. A Job may be created from a Quote once the event has happened, but it
+records what really happened, not what was predicted. A Job may also exist with
+no Quote at all.
+
+## Quote
+
+A saved prediction for one upcoming engagement: the expected figures for an
+event that has not happened yet, under one **Mode**. A Quote is how a
+**Calculator** exploration is kept rather than discarded.
+
+A Quote becomes the starting point of at most one **Job**, and once it has, it
+no longer changes: it stands as the record of what was expected. A Quote that
+never becomes a Job is simply a prediction that did not happen; it has no
+further status.
+
+_Avoid_: estimate, plan, booking (a Quote is not a commitment from the client).
+
+## Business Cost
+
+Money spent on running the photobooth business that belongs to no single
+**Job** — equipment, repairs, supplies. A Business Cost counts in full in the
+period it was paid.
+
+_Avoid_: expense, overhead. "Expenses" already means a Job's own costs, and
+the two must never be confused in the **Ledger**.
 
 ## Ledger
 
-The chronological history of a user's Jobs, ordered by date, with earnings
-totalled over a period (typically a month). The Ledger answers "how is the
-business actually doing?", which no single calculation can.
+The chronological history of a user's **Jobs** and **Business Costs**, ordered
+by date, with profit totalled over a period (typically a month): the sum of
+the Jobs' net profit minus the sum of the Business Costs. The Ledger answers
+"how is the business actually doing?", which no single calculation can.
+
+For Jobs that began as a Quote, the Ledger also shows the **variance**: the
+Job's net profit minus the Quote's predicted net profit — how far reality
+landed from the prediction.
 
 The Ledger is the reason accounts exist. A Calculator needs no login; a Ledger
 is a business record that must survive a cleared cache and be readable from
@@ -31,8 +60,8 @@ more than one device.
 ## Account
 
 One signed-in identity, belonging to one person, owning one photobooth business.
-An Account is the boundary of visibility: every Job belongs to exactly one
-Account, and no Account may ever see another's Jobs.
+An Account is the boundary of visibility: every Job, Quote, and Business Cost
+belongs to exactly one Account, and no Account may ever see another's.
 
 There is deliberately no notion of staff, members, or roles. Sharing a business
 means sharing the login. If teams are ever needed, the concept that would be
@@ -61,13 +90,19 @@ revenue scales with volume sold rather than being agreed in advance.
 
 ## Calculator
 
-The signed-out, no-account surface: enter numbers, see profit immediately, and
-create no record. It is the app's front door and must stay fully usable without
-signing in.
+The no-account surface: enter numbers, see profit immediately. It is the app's
+front door and must stay fully usable without signing in. Signed out, it saves
+no record; signed in, an exploration may be kept as a **Quote**.
 
-Creating no record is not the same as forgetting. The Calculator remembers the
-in-progress numbers in the browser they were typed in, so closing the tab does
-not throw the work away. That memory is a draft and nothing more: it belongs to
-one browser, it does not survive a cleared cache, it is invisible from any other
-device, and it is not a **Job**. Exploration only becomes a business record when
-it is saved as a Job.
+Saving no record is not the same as forgetting. Signed in or out, the Calculator
+keeps the in-progress numbers on the device as a draft, so closing the tab does
+not throw the work away. A draft is not a **Quote** or a **Job**: it belongs to
+one browser, it does not survive a cleared cache, and no other device can see it
+(ADR-0003 calls these on-device drafts). An exploration only becomes a record
+when it is saved as a Quote or a Job.
+
+## Relationships
+
+- An **Account** owns many **Jobs**, **Quotes**, and **Business Costs**.
+- A **Quote** becomes at most one **Job**; a **Job** comes from at most one **Quote**.
+- The **Ledger** for a period is that period's Jobs and Business Costs.
