@@ -9,6 +9,7 @@
 //   /signed-out/auth/get-session  no session
 //   /db/rest/v1/quotes            GET lists, POST saves (PostgREST shape)
 //   /db/rest/v1/jobs              the same, ordered by job_date
+//   PATCH/DELETE ?id=eq.<id>      update or remove one row (quotes edit, issue #27)
 import { createServer } from 'node:http';
 
 const b64url = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
@@ -17,13 +18,13 @@ export const FAKE_SUB = 'verify-user';
 export const FAKE_JWT = `${b64url({ alg: 'EdDSA', typ: 'JWT' })}.${b64url({ sub: FAKE_SUB, exp: Math.floor(Date.now() / 1000) + 3600 })}.c2ln`;
 
 export async function startFakeNeon() {
-  const state = { quotes: [], jobs: [], requests: [], failNextPost: false };
+  const state = { quotes: [], jobs: [], requests: [], failNextPost: false, failNextWrite: false };
 
   const server = createServer(async (req, res) => {
     const origin = req.headers.origin ?? '*';
     res.setHeader('Access-Control-Allow-Origin', origin);
     res.setHeader('Access-Control-Allow-Credentials', 'true');
-    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS');
     res.setHeader('Access-Control-Allow-Headers', req.headers['access-control-request-headers'] ?? '*');
     res.setHeader('Access-Control-Expose-Headers', 'set-auth-jwt');
     res.setHeader('Vary', 'Origin');
@@ -69,6 +70,22 @@ export async function startFakeNeon() {
         const row = { ...JSON.parse(body), id: `${prefix}-${rows.length + 1}`, user_id: FAKE_SUB, created_at: new Date().toISOString() };
         rows.push(row);
         return json(201, [row]);
+      }
+      // PATCH and DELETE take one `id=eq.<id>` filter, as the repository sends,
+      // and return the rows they touched: none for an id that isn't there,
+      // which is what RLS makes another Account's row look like.
+      if (req.method === 'PATCH' || req.method === 'DELETE') {
+        const id = url.searchParams.get('id')?.replace(/^eq\./, '');
+        if (state.failNextWrite) {
+          state.failNextWrite = false;
+          return json(503, { message: 'unavailable' });
+        }
+        const index = rows.findIndex((r) => r.id === id);
+        if (index < 0) return json(200, []);
+        if (req.method === 'DELETE') return json(200, rows.splice(index, 1).map((r) => ({ id: r.id })));
+        const { user_id: _ignored, id: _id, ...changes } = JSON.parse(body);
+        rows[index] = { ...rows[index], ...changes };
+        return json(200, [rows[index]]);
       }
     }
     json(404, { message: 'not found' });
