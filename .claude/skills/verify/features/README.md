@@ -39,6 +39,7 @@ The shipped defaults below are the baseline every journey asserts against. They 
 - [Account and Google sign-in](./account.md) covers the Account screen's unconfigured, signed-out and failed-sign-in states.
 - [Save a Quote and the Upcoming list](./quotes.md) covers Save as Quote signed in and signed out, the Upcoming list, and that none of it shows while sign-in is unset.
 - [Reopen, change and delete a Quote](./edit-quotes.md) covers opening a Quote from Upcoming, saving changes over it, Cancel and reload keeping the earlier calculation, and deleting after a question.
+- [Carry the calculation through sign-in](./signin-carry.md) covers Save → sign in → back to the same numbers with the sheet open, sign-out keeping them, and a cancelled sign-in.
 - [Log a Job](./jobs.md) covers Log a Job on the Ledger, the Calculator's Job-entry state, Save Job signed in and signed out, and that none of it shows while sign-in is unset.
 - [Install and offline](./pwa.md) covers the PWA manifest, the service worker, and an offline reload.
 - [Narrow phones](./mobile-320.md) covers layout at 375px and 320px wide.

@@ -210,8 +210,10 @@ export class Page {
     for (const type of ['mousePressed', 'mouseReleased']) {
       await this.send('Input.dispatchMouseEvent', { type, x: sx, y: sy, button: 'left', clickCount: 1 });
     }
-    const landed = await this.eval('window.__verifyClick.landed');
-    if (landed !== 'target') {
+    // A click that leaves the page (Sign in with Google) takes the marker
+    // with it: no marker, or no page to ask, means the click navigated.
+    const landed = await this.eval(`window.__verifyClick ? window.__verifyClick.landed : 'navigated'`).catch(() => 'navigated');
+    if (landed !== 'target' && landed !== 'navigated') {
       throw new Error(`click missed: aimed at client ${Math.round(box.x)},${Math.round(box.y)}, sent ${Math.round(sx)},${Math.round(sy)}, last hover at ${seen?.map(Math.round)}, landed on ${landed ?? 'nothing'} (visualViewport scale,offsetLeft,offsetTop = ${box.vv}): ${label}`);
     }
     await sleep(60);
