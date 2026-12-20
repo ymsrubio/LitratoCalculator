@@ -8,6 +8,7 @@ Signed in, `Log a Job` on the Ledger opens the Calculator in Job-entry state: th
 - `jobs-signed-out`: `Log a Job` opens Job entry, and `Save Job` offers `Sign in with Google` with no error. Nothing reaches the Data API.
 - `jobs-entry`: the banner says `Logging a Job` and that it is not saved as a Quote; the action bar is `Save Job`, `Copy Text`, `Save Image`, `Reset`. `Cancel` brings `Save as Quote` back.
 - `jobs-save`: the sheet is titled `Log this Job`, names the Mode, never says Quote, and starts the date at today. An empty name is refused; a server failure keeps the sheet open with "Job was not saved"; a good save closes it with the toast `Logged Job: <name>` and leaves Job entry. The request goes to `/jobs` with the JWT, no user id, no Quote, the Mode, every input including custom rows, and the figures on screen. No Quote is saved.
+- `jobs-restore`: a Package Price typed before Job entry comes back, on screen and in autosave, after Cancel, after a reload in Job entry (which resumes Job entry) and after a saved Job, which also drops the Job's Mode and custom row. Job entry in Retail Booth shows no break-even badge.
 - `jobs-320`: Job entry and the Ledger with `Log a Job` fit 320px.
 
 ## How to get to it (user POV)
