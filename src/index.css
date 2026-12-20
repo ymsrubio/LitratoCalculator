@@ -1269,7 +1269,8 @@ body.is-exporting-active .trash-btn,
   line-height: 1.5;
 }
 
-.job-entry-banner {
+.job-entry-banner,
+.quote-edit-banner {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1282,7 +1283,8 @@ body.is-exporting-active .trash-btn,
   text-align: left;
 }
 
-.job-entry-text {
+.job-entry-text,
+.quote-edit-text {
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -1292,13 +1294,15 @@ body.is-exporting-active .trash-btn,
   line-height: 1.4;
 }
 
-.job-entry-title {
+.job-entry-title,
+.quote-edit-title {
   font-size: var(--text-base);
   font-weight: 700;
   color: var(--text-primary);
 }
 
-.job-entry-cancel {
+.job-entry-cancel,
+.quote-edit-cancel {
   flex: 0 0 auto;
   min-height: 44px;
   padding: 0 var(--space-3);

@@ -1108,12 +1108,12 @@ ${miscText}
       )}
 
       {quotes && quoteEdit && editBanner && (
-        <section className="job-entry-banner quote-edit-banner" aria-labelledby="quote-edit-title">
-          <div className="job-entry-text">
-            <h2 id="quote-edit-title" className="job-entry-title">{editBanner.title}</h2>
+        <section className="quote-edit-banner" aria-labelledby="quote-edit-title">
+          <div className="quote-edit-text">
+            <h2 id="quote-edit-title" className="quote-edit-title">{editBanner.title}</h2>
             <p>{editBanner.text}</p>
           </div>
-          <button type="button" className="form-btn-cancel job-entry-cancel quote-edit-cancel" onClick={leaveQuoteEdit}>
+          <button type="button" className="form-btn-cancel quote-edit-cancel" onClick={leaveQuoteEdit}>
             {editBanner.cancel}
           </button>
         </section>
