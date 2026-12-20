@@ -5,11 +5,12 @@
 
 import type { AuthState } from './auth';
 import type { Mode } from './calculate';
-import { toIsoDate, type IsoDate, type RepositoryError } from './repository';
+import type { IsoDate, RepositoryError } from './repository';
+import type { SaveCopy } from './save-form';
 
 /**
- * What saving and listing Quotes can do right now.
- * - `unavailable`: sign-in or the Data API isn't set up, so no Quote UI shows
+ * What saving and listing Quotes and Jobs can do right now.
+ * - `unavailable`: sign-in or the Data API isn't set up, so no Quote or Job UI shows
  *   at all and the app looks exactly as it does without accounts.
  * - `checking`: sign-in is set up and still being asked about.
  * - `signed-out`: Save offers sign-in instead of saving.
@@ -22,43 +23,30 @@ export function quoteAccess(auth: AuthState, hasRepository: boolean): QuoteAcces
   return auth.status;
 }
 
-export const QUOTE_NAME_MAX = 120;
-
 export const MODE_LABELS: Record<Mode, string> = {
   package: 'Package Rental',
   retail: 'Retail Booth',
   percent: 'Percentage Cut',
 };
 
-export type QuoteFormResult =
-  | { ok: true; name: string; eventDate: IsoDate }
-  | { ok: false; problem: 'name' | 'date' };
-
-/** Checks the Save form, in the order its fields appear. */
-export function readQuoteForm(name: string, eventDate: string): QuoteFormResult {
-  const trimmed = name.trim();
-  if (trimmed === '' || trimmed.length > QUOTE_NAME_MAX) return { ok: false, problem: 'name' };
-  const date = toIsoDate(eventDate);
-  if (!date) return { ok: false, problem: 'date' };
-  return { ok: true, name: trimmed, eventDate: date };
-}
-
-export const FORM_PROBLEM_TEXT: Record<'name' | 'date', string> = {
-  name: 'Give the Quote a name, like the client or the event.',
-  date: 'Pick the date of the event.',
+export const QUOTE_SAVE_COPY: SaveCopy = {
+  noun: 'Quote',
+  trigger: 'Save as Quote',
+  title: 'Save as Quote',
+  profitLabel: 'Expected profit',
+  nameLabel: 'Quote name',
+  namePlaceholder: 'e.g. Cruz wedding',
+  dateLabel: 'Event date',
+  problems: {
+    name: 'Give the Quote a name, like the client or the event.',
+    date: 'Pick the date of the event.',
+  },
+  submit: 'Save Quote',
+  signInTitle: 'Sign in to save Quotes',
+  signInText:
+    "A Quote keeps this calculation for an upcoming event, in your Account, so it's there on any phone you sign in on. Your numbers stay on this phone while you sign in.",
+  saved: (name) => `Saved Quote: ${name}`,
 };
-
-/** What to tell the user when a save fails. Every message says nothing was saved. */
-export function saveErrorText(error: RepositoryError): string {
-  switch (error.kind) {
-    case 'signed-out':
-      return 'Your sign-in has run out, so the Quote was not saved. Sign in again on the Account tab, then save.';
-    case 'unreachable':
-      return "Couldn't reach the server, so the Quote was not saved. Check your connection and try again.";
-    default:
-      return 'Something went wrong and the Quote was not saved. Please try again.';
-  }
-}
 
 /** What to tell the user when the Upcoming list can't load. */
 export function listErrorText(error: RepositoryError): string {

@@ -11,7 +11,10 @@ import {
 import { calculate, type CalculationInputs, type LineItem, type Mode } from '../lib/calculate';
 import { clearState, defaultState, loadState, saveState } from '../lib/persistence';
 import type { Quotes } from '../hooks/useQuotes';
-import SaveQuote from './SaveQuote';
+import SaveSheet from './SaveSheet';
+import { QUOTE_SAVE_COPY } from '../lib/quotes';
+import { JOB_ENTRY_BANNER, JOB_SAVE_COPY, localToday } from '../lib/jobs';
+import { clearJobEntryBefore, loadJobEntryBefore, saveJobEntryBefore } from '../lib/job-entry';
 
 /**
  * How long typing has to pause before the calculation is written to storage.
@@ -33,8 +36,20 @@ export type CustomRevenueItem = LineItem;
  *
  * When Quotes can work (`quotes` is not null), the actions bar also offers
  * Save as Quote (issue #17); otherwise the Calculator is exactly as it was.
+ *
+ * In Job-entry state (`jobEntry`, opened by "Log a Job" on the Ledger, issue
+ * #28) the same screen and arithmetic record a Job instead: a banner says so,
+ * and Save Job takes Save as Quote's place. The numbers from before Job entry
+ * are kept (src/lib/job-entry.ts) and put back, on screen and in autosave,
+ * when Cancel or a saved Job leaves it.
  */
-function Calculator({ quotes }: { quotes: Quotes | null }) {
+interface CalculatorProps {
+  quotes: Quotes | null;
+  jobEntry: boolean;
+  onLeaveJobEntry: () => void;
+}
+
+function Calculator({ quotes, jobEntry, onLeaveJobEntry }: CalculatorProps) {
   const appCardRef = useRef<HTMLDivElement>(null);
 
   // Fixed currency symbol (Philippine Peso only)
@@ -235,6 +250,50 @@ function Calculator({ quotes }: { quotes: Quotes | null }) {
   useEffect(() => {
     latestInputs.current = inputs;
   }, [inputs]);
+
+  // Job entry edits these same numbers, so the calculation from before it is
+  // kept, and put back when Job entry ends. A copy left by a page reload in
+  // Job entry (signing in with Google) is picked up on the first render.
+  const [storedBefore] = useState(loadJobEntryBefore);
+  const beforeJobEntry = useRef<CalculationInputs | null>(storedBefore);
+  useEffect(() => {
+    if (jobEntry && quotes && beforeJobEntry.current === null) {
+      beforeJobEntry.current = latestInputs.current;
+      saveJobEntryBefore(latestInputs.current);
+    }
+  }, [jobEntry, quotes]);
+
+  const applyInputs = (next: CalculationInputs) => {
+    setActiveTab(next.mode);
+    setRentalPrice(next.rentalPrice);
+    setSellingPricePerPrint(next.sellingPricePerPrint);
+    setPrintsSoldQty(next.printsSoldQty);
+    setSpaceRentalCost(next.spaceRentalCost);
+    setCommissionRate(next.commissionRate);
+    setPrintCost(next.printCost);
+    setPrintQty(next.printQty);
+    setEmployeeCost(next.employeeCost);
+    setEmployeeCount(next.employeeCount);
+    setTransportCost(next.transportCost);
+    setCustomMiscFees(next.miscFees);
+    setCustomRevenueItems(next.revenueItems);
+    setIsAddingMiscFee(false);
+    setIsAddingRevenueItem(false);
+  };
+
+  /** Ends Job entry, by Cancel or a saved Job, and brings back the earlier numbers. */
+  const leaveJobEntry = () => {
+    const before = beforeJobEntry.current;
+    beforeJobEntry.current = null;
+    clearJobEntryBefore();
+    if (before) {
+      applyInputs(before);
+      // Written now rather than on the debounce, so the Job's numbers can't be
+      // what autosave keeps if the tab closes straight away.
+      saveState(before);
+    }
+    onLeaveJobEntry();
+  };
 
   useEffect(() => {
     const flush = () => {
@@ -990,6 +1049,18 @@ ${miscText}
         </div>
       </header>
 
+      {quotes && jobEntry && (
+        <section className="job-entry-banner" aria-labelledby="job-entry-title">
+          <div className="job-entry-text">
+            <h2 id="job-entry-title" className="job-entry-title">{JOB_ENTRY_BANNER.title}</h2>
+            <p>{JOB_ENTRY_BANNER.text}</p>
+          </div>
+          <button type="button" className="form-btn-cancel job-entry-cancel" onClick={leaveJobEntry}>
+            {JOB_ENTRY_BANNER.cancel}
+          </button>
+        </section>
+      )}
+
       {/* Tab Bar Mode Switcher */}
       <nav className="tab-bar">
         <button
@@ -1017,11 +1088,12 @@ ${miscText}
 
       {/* Top Prominent Profit Dashboard Card */}
       <section className="dashboard-card">
-        <span className="profit-main-label">⭐ ESTIMATED NET PROFIT ⭐</span>
+        <span className="profit-main-label">⭐ {quotes && jobEntry ? 'NET PROFIT' : 'ESTIMATED NET PROFIT'} ⭐</span>
         <h1 className={`profit-main-value ${getProfitClass(currentNetProfit)}`}>
           {formatVal(currentNetProfit)}
         </h1>
-        {activeTab === 'retail' && (
+        {/* Break-even is a prediction, so a record of what happened has none. */}
+        {activeTab === 'retail' && !(quotes && jobEntry) && (
           <div className="breakeven-tag">
             🎯 Break-even: {breakEvenCopies} copies sold
           </div>
@@ -1412,13 +1484,34 @@ ${miscText}
 
       {/* Bottom Action Bar */}
       <footer className="actions-bar">
-        {quotes && (
-          <SaveQuote
+        {quotes && jobEntry && (
+          <SaveSheet
+            key="job"
             quotes={quotes}
+            copy={JOB_SAVE_COPY}
+            triggerClassName="save-job-btn"
             inputs={inputs}
             figures={result}
             formatMoney={formatVal}
-            onSaved={(name) => triggerToast(`Saved Quote: ${name}`)}
+            initialDate={localToday}
+            save={({ name, date }) => quotes.repository.saveJob({ name, jobDate: date, inputs, figures: result })}
+            onSaved={(name) => {
+              leaveJobEntry();
+              triggerToast(JOB_SAVE_COPY.saved(name));
+            }}
+          />
+        )}
+        {quotes && !jobEntry && (
+          <SaveSheet
+            key="quote"
+            quotes={quotes}
+            copy={QUOTE_SAVE_COPY}
+            triggerClassName="save-quote-btn"
+            inputs={inputs}
+            figures={result}
+            formatMoney={formatVal}
+            save={({ name, date }) => quotes.repository.saveQuote({ name, eventDate: date, inputs, figures: result })}
+            onSaved={(name) => triggerToast(QUOTE_SAVE_COPY.saved(name))}
           />
         )}
         <button type="button" className="action-btn btn-primary" onClick={copyReportToClipboard}>

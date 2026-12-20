@@ -5,6 +5,7 @@ import {
   createRepository,
   readDataApiConfig,
   toIsoDate,
+  type JobDraft,
   type QuoteDraft,
   type Repository,
 } from './repository';
@@ -239,10 +240,119 @@ describe('listQuotes', () => {
     ['a bad created_at', { created_at: 'yesterday' }],
     ['a non-finite figure', { net_profit: 'abc' }],
     ['a null figure', { gross_revenue: null }],
-    ['a breakdown missing a field', { breakdown: { photoSales: 1 } }],
+    ['a breakdown that is not an object', { breakdown: 'none' }],
     ['a breakdown field that is not a number', { breakdown: { ...figures.breakdown, staffCost: 'x' } }],
-  ])('rejects the whole response when a row has %s', async (_label, overrides) => {
-    const { repo } = setup(() => json([row(), row(overrides)]));
-    expect(await repo.listQuotes()).toEqual({ ok: false, error: { kind: 'invalid-response' } });
+  ])('skips a row with %s and keeps the rest', async (_label, overrides) => {
+    const { repo } = setup(() => json([row(), row({ id: 'q2', ...overrides }), row({ id: 'q3', name: 'Mall weekend' })]));
+    const result = await repo.listQuotes();
+    expect(result.ok && result.value.map((q) => q.id)).toEqual([row().id, 'q3']);
+  });
+
+  it('reads a missing or null breakdown field as 0, so older Quotes survive a new field', async () => {
+    const older: Record<string, unknown> = { ...figures.breakdown, printsCost: null };
+    delete older.staffCost;
+    const { repo } = setup(() => json([row({ breakdown: older })]));
+    const result = await repo.listQuotes();
+    expect(result.ok && result.value[0].figures.breakdown).toEqual({ ...figures.breakdown, staffCost: 0, printsCost: 0 });
+  });
+
+  it('is an invalid response only when the body is not a list', async () => {
+    expect(await setup(() => json({ rows: [] })).repo.listQuotes()).toEqual({
+      ok: false,
+      error: { kind: 'invalid-response' },
+    });
+  });
+});
+
+const jobDraft: JobDraft = { name: ' Reyes debut ', jobDate: toIsoDate('2026-12-19')!, inputs, figures };
+
+function jobRow(overrides: Record<string, unknown> = {}) {
+  const base: Record<string, unknown> = { ...row({ id: 'j1', name: 'Reyes debut' }), job_date: '2026-12-19' };
+  delete base.event_date;
+  return { ...base, ...overrides };
+}
+
+describe('saveJob', () => {
+  it('posts the Job columns, with its date and no Quote, the JWT and never a user id', async () => {
+    const { repo, calls } = setup(() => json([jobRow()], 201));
+    const result = await repo.saveJob(jobDraft);
+
+    expect(calls).toHaveLength(1);
+    expect(calls[0].url).toBe(`${URL_BASE}/jobs`);
+    expect(calls[0].init.method).toBe('POST');
+    expect(calls[0].init.headers).toMatchObject({
+      Authorization: 'Bearer jwt-1',
+      'Content-Type': 'application/json',
+      Prefer: 'return=representation',
+    });
+    const body = JSON.parse(calls[0].init.body as string);
+    expect(body).toEqual({
+      name: 'Reyes debut',
+      job_date: '2026-12-19',
+      mode: inputs.mode,
+      inputs,
+      gross_revenue: figures.grossRevenue,
+      total_expenses: figures.totalExpenses,
+      net_profit: figures.netProfit,
+      profit_margin: figures.profitMargin,
+      break_even_copies: figures.breakEvenCopies,
+      breakdown: figures.breakdown,
+    });
+    for (const key of ['user_id', 'id', 'quote_id', 'event_date']) expect(body).not.toHaveProperty(key);
+
+    expect(result).toEqual({
+      ok: true,
+      value: { id: 'j1', name: 'Reyes debut', jobDate: '2026-12-19', createdAt: row().created_at, inputs, figures },
+    });
+  });
+
+  it('keeps every input, custom rows included', async () => {
+    const withRows = {
+      ...inputs,
+      miscFees: [{ id: 'm1', name: 'Parking', type: 'flat' as const, amount: 250, unitCount: 0, unitPrice: 0 }],
+      revenueItems: [{ id: 'r1', name: 'Magnets', type: 'unit' as const, amount: 0, unitCount: 20, unitPrice: 50 }],
+    };
+    const { repo, calls } = setup(() => json([jobRow({ inputs: withRows })], 201));
+    const result = await repo.saveJob({ ...jobDraft, inputs: withRows, figures: calculate(withRows) });
+    expect(JSON.parse(calls[0].init.body as string).inputs).toEqual(withRows);
+    expect(result.ok && result.value.inputs).toEqual(withRows);
+  });
+
+  it('maps failures the same way a Quote save does', async () => {
+    expect(await setup(() => json({}, 401)).repo.saveJob(jobDraft)).toEqual({ ok: false, error: { kind: 'signed-out' } });
+    expect(await setup(() => json({}, 503)).repo.saveJob(jobDraft)).toEqual({
+      ok: false,
+      error: { kind: 'rejected', status: 503 },
+    });
+    expect(await setup(() => json([jobRow()]), null).repo.saveJob(jobDraft)).toEqual({
+      ok: false,
+      error: { kind: 'signed-out' },
+    });
+    expect(await setup(() => json([], 201)).repo.saveJob(jobDraft)).toEqual({
+      ok: false,
+      error: { kind: 'invalid-response' },
+    });
+    // A Quote row has no job_date, so it is not what a Job save promised.
+    expect(await setup(() => json([row()], 201)).repo.saveJob(jobDraft)).toEqual({
+      ok: false,
+      error: { kind: 'invalid-response' },
+    });
+  });
+});
+
+describe('listJobs', () => {
+  it('asks for latest Job date first and skips unreadable rows', async () => {
+    const { repo, calls } = setup(() => json([jobRow(), jobRow({ id: 'j2', job_date: 'soon' }), jobRow({ id: 'j3' })]));
+    const result = await repo.listJobs();
+    expect(calls[0].url).toBe(`${URL_BASE}/jobs?select=*&order=job_date.desc,created_at.desc`);
+    expect(calls[0].init.method).toBe('GET');
+    expect(result.ok && result.value.map((j) => j.id)).toEqual(['j1', 'j3']);
+  });
+
+  it('reads a missing breakdown field as 0', async () => {
+    const { repo } = setup(() => json([jobRow({ breakdown: { photoSales: 5 } })]));
+    const result = await repo.listJobs();
+    expect(result.ok && result.value[0].figures.breakdown.photoSales).toBe(5);
+    expect(result.ok && result.value[0].figures.breakdown.staffCost).toBe(0);
   });
 });

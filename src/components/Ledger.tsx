@@ -1,20 +1,33 @@
-import { NotebookText } from 'lucide-react';
+import { ClipboardPlus, NotebookText } from 'lucide-react';
 import type { Quotes } from '../hooks/useQuotes';
 import UpcomingQuotes from './UpcomingQuotes';
 
 /**
  * The Ledger (CONTEXT.md § Ledger): the chronological history of a user's
- * Jobs and Business Costs, with profit totalled by month. Jobs aren't built
- * yet, so this explains what will appear here.
+ * Jobs and Business Costs, with profit totalled by month. Listing Jobs isn't
+ * built yet (issue #18), so this explains what will appear here.
  *
- * Signed in, the Upcoming section at the top lists the Account's Quotes
- * (issue #17). When Quotes can't work here (`quotes` is null), the screen is
- * exactly as it was before accounts.
+ * Signed in, the Upcoming section lists the Account's Quotes (issue #17).
+ * "Log a Job" opens the Calculator in Job-entry state (issue #28); signed out,
+ * its Save Job offers sign-in. When Quotes and Jobs can't work here (`quotes`
+ * is null), the screen is exactly as it was before accounts.
  */
-function Ledger({ quotes }: { quotes: Quotes | null }) {
+function Ledger({ quotes, onLogJob }: { quotes: Quotes | null; onLogJob: () => void }) {
   return (
     <section className="placeholder-screen">
       <h1 className="placeholder-title">Ledger</h1>
+      {quotes && (
+        <div className="log-job">
+          <button type="button" className="action-btn btn-success log-job-btn" onClick={onLogJob}>
+            <ClipboardPlus size={18} />
+            <span>Log a Job</span>
+          </button>
+          <p className="log-job-note">
+            Record an event that already happened, with what you really earned
+            and spent.
+          </p>
+        </div>
+      )}
       {quotes?.access === 'signed-in' && <UpcomingQuotes repository={quotes.repository} />}
       <div className="placeholder-art" aria-hidden="true">
         <NotebookText size={36} />
@@ -34,8 +47,8 @@ function Ledger({ quotes }: { quotes: Quotes | null }) {
       {quotes ? (
         <p className="placeholder-body placeholder-note">
           {quotes.access === 'signed-in'
-            ? 'Logging Jobs and Business Costs is coming in a future update.'
-            : 'The Ledger needs an Account so it can follow you to every device and survive a cleared cache. Sign in on the Account tab to see your saved Quotes here.'}
+            ? 'The Jobs you log will be listed here, with profit added up by month, in a future update. Business Costs are coming too.'
+            : 'The Ledger needs an Account so it can follow you to every device and survive a cleared cache. Sign in on the Account tab to see your saved Quotes and log Jobs here.'}
         </p>
       ) : (
         <p className="placeholder-body placeholder-note">

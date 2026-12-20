@@ -1,13 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AuthState } from './auth';
-import {
-  formatEventDate,
-  listErrorText,
-  quoteAccess,
-  QUOTE_NAME_MAX,
-  readQuoteForm,
-  saveErrorText,
-} from './quotes';
+import { formatEventDate, listErrorText, QUOTE_SAVE_COPY, quoteAccess } from './quotes';
 import { toIsoDate, type RepositoryError } from './repository';
 
 const signedIn: AuthState = { status: 'signed-in', account: { name: 'Lorna', email: 'l@example.com' }, problem: null };
@@ -30,27 +23,6 @@ describe('quoteAccess', () => {
   });
 });
 
-describe('readQuoteForm', () => {
-  it('trims the name and keeps a real date', () => {
-    expect(readQuoteForm('  Cruz wedding ', '2027-03-14')).toEqual({
-      ok: true,
-      name: 'Cruz wedding',
-      eventDate: '2027-03-14',
-    });
-  });
-
-  it('asks for a name first, then a date', () => {
-    expect(readQuoteForm('   ', '')).toEqual({ ok: false, problem: 'name' });
-    expect(readQuoteForm('x'.repeat(QUOTE_NAME_MAX + 1), '2027-03-14')).toEqual({ ok: false, problem: 'name' });
-    expect(readQuoteForm('Cruz wedding', '')).toEqual({ ok: false, problem: 'date' });
-    expect(readQuoteForm('Cruz wedding', '2027-02-30')).toEqual({ ok: false, problem: 'date' });
-  });
-
-  it('accepts a name of exactly the maximum length', () => {
-    expect(readQuoteForm('x'.repeat(QUOTE_NAME_MAX), '2027-03-14').ok).toBe(true);
-  });
-});
-
 describe('error text', () => {
   const errors: RepositoryError[] = [
     { kind: 'signed-out' },
@@ -59,17 +31,18 @@ describe('error text', () => {
     { kind: 'invalid-response' },
   ];
 
-  it('always says a failed save saved nothing', () => {
-    for (const error of errors) expect(saveErrorText(error)).toMatch(/not saved/);
-  });
-
-  it('gives each failure plain words and no status codes', () => {
-    for (const error of errors) {
-      expect(saveErrorText(error)).not.toMatch(/\d{3}/);
-      expect(listErrorText(error)).not.toMatch(/\d{3}/);
-    }
-    expect(saveErrorText({ kind: 'unreachable' })).toMatch(/connection/);
+  it('gives each list failure plain words and no status codes', () => {
+    for (const error of errors) expect(listErrorText(error)).not.toMatch(/\d{3}/);
     expect(listErrorText({ kind: 'signed-out' })).toMatch(/Sign in again/);
+  });
+});
+
+describe('QUOTE_SAVE_COPY', () => {
+  it('talks about Quotes, never Jobs', () => {
+    const words = JSON.stringify({ ...QUOTE_SAVE_COPY, saved: QUOTE_SAVE_COPY.saved('Cruz wedding') });
+    expect(words).toMatch(/Quote/);
+    expect(words).not.toMatch(/Job/);
+    expect(QUOTE_SAVE_COPY.saved('Cruz wedding')).toBe('Saved Quote: Cruz wedding');
   });
 });
 
