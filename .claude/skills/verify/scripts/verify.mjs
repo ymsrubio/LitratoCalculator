@@ -1058,6 +1058,119 @@ const JOURNEYS = {
     await j.shot('signed-in-again');
   },
 
+  async ledger(j) {
+    const { page } = j;
+    const nav = (label) => page.click(el(`byText('nav.bottom-nav .bottom-nav-item', ${JSON.stringify(label)})`), `nav ${label}`);
+    const jobsText = () => page.eval(`document.querySelector('.ledger-jobs')?.innerText ?? ''`);
+    const months = () => page.eval(`[...document.querySelectorAll('.ledger-month')].map((m) => ({
+      name: m.querySelector('.ledger-month-name').textContent.trim(),
+      total: m.querySelector('.ledger-month-total').textContent.replace(/\s+/g, ' ').trim(),
+      totalClass: m.querySelector('.ledger-month-total .is-loss, .ledger-month-total .is-profit').className,
+      jobs: [...m.querySelectorAll('.ledger-job-name')].map((e) => e.textContent.trim()),
+    }))`);
+    const toJobs = async () => {
+      await nav('Ledger');
+      await page.waitUntil(`!document.querySelector('.ledger-jobs')?.getAttribute('aria-busy') || document.querySelector('.ledger-jobs').getAttribute('aria-busy') === 'false'`, { label: 'Jobs loaded' });
+    };
+
+    // 1. Sign-in unset: the Ledger is exactly as before, with no Jobs section.
+    await openApp(page, await serverUrl('dev-auth-unconfigured'));
+    await nav('Ledger');
+    j.check(await page.eval(`!document.querySelector('.ledger-jobs, .ledger-month, .job-details-sheet')`), 'unconfigured: no Jobs section or breakdown sheet');
+    j.check(/Your Jobs and Business Costs will live here/.test(await page.eval(`document.querySelector('.placeholder-screen').innerText`)), 'unconfigured: the original Ledger explanation stays');
+
+    // 2. Signed out: no Jobs list, and nothing is asked of the Data API.
+    const fake = await fakeNeon();
+    await openApp(page, await serverUrl('dev-quotes-signed-out'));
+    const dbBefore = fake.state.requests.filter((r) => r.path === '/db/rest/v1/jobs').length;
+    await nav('Ledger');
+    j.check(await page.eval(`!document.querySelector('.ledger-jobs')`), 'signed out: no Jobs list');
+    j.eq(fake.state.requests.filter((r) => r.path === '/db/rest/v1/jobs').length, dbBefore, 'signed out: no request for Jobs');
+
+    // 3. Signed in with no Jobs: a friendly explanation, not a blank screen.
+    fake.state.jobs = [];
+    await openApp(page, await serverUrl('dev-quotes-signed-in'));
+    await toJobs();
+    await page.waitUntil(`!!document.querySelector('.ledger-empty')`, { label: 'empty state' });
+    const empty = await jobsText();
+    j.check(/No Jobs yet/.test(empty) && /Log a Job/.test(empty) && !/couldn't|wrong|connection/i.test(empty), 'no Jobs: explains what will appear and how to log one', empty);
+    await j.shot('ledger-empty');
+
+    // 4. Jobs in two months, mixed Modes, one a loss.
+    const base = {
+      rentalPrice: 15000, sellingPricePerPrint: 150, printsSoldQty: 60, spaceRentalCost: 3500, commissionRate: 20,
+      printCost: 12, printQty: 100, employeeCost: 500, employeeCount: 2, transportCost: 1000,
+      miscFees: [{ id: 'm1', name: 'Parking', type: 'flat', amount: 250, unitCount: 0, unitPrice: 0 }],
+      revenueItems: [{ id: 'r1', name: 'Magnet Add-ons', type: 'unit', amount: 0, unitCount: 0, unitPrice: 50 }],
+    };
+    const breakdown = (o) => ({ photoSales: 0, printsCost: 0, staffCost: 0, organizerCut: 0, spaceRentalCost: 0, transportCost: 0, totalMiscCost: 0, totalCustomRevenue: 0, ...o });
+    const seed = (id, name, date, mode, [gross, expenses, net], parts, created = '2026-12-20T00:00:00.000Z') => ({
+      id, user_id: 'verify-user', name, job_date: date, mode, inputs: { ...base, mode },
+      gross_revenue: gross, total_expenses: expenses, net_profit: net, profit_margin: gross > 0 ? (net / gross) * 100 : 0,
+      break_even_copies: null, breakdown: breakdown(parts), created_at: created,
+    });
+    fake.state.jobs = [
+      seed('j-nov', 'Reyes debut', '2026-11-30', 'percent', [22500, 8600, 13900], { photoSales: 22500, organizerCut: 4500, printsCost: 1800, staffCost: 1000, transportCost: 1000, totalMiscCost: 300 }),
+      // The loss: 60 copies sold, ₱9,000 in, ₱10,250 out.
+      seed('j-mall', 'Mall weekend', '2026-12-06', 'retail', [9000, 10250, -1250], { photoSales: 9000, spaceRentalCost: 3500, printsCost: 720, staffCost: 1000, transportCost: 1000, totalMiscCost: 250 }),
+      seed('j-wed', 'Santos wedding', '2026-12-19', 'package', [15000, 3750, 11250], { printsCost: 1200, staffCost: 1000, transportCost: 1000, totalMiscCost: 250 }),
+    ];
+    await nav('Calculator');
+    await toJobs();
+    await page.waitUntil(`document.querySelectorAll('.ledger-job').length === 3`, { label: '3 Jobs listed' });
+    const listed = await months();
+    j.eq(listed.map((m) => m.name), ['December 2026', 'November 2026'], 'months are newest first');
+    j.eq(listed.map((m) => m.jobs), [['Santos wedding', 'Mall weekend'], ['Reyes debut']], 'Jobs are newest first within each month, split by their own date');
+    j.eq(listed.map((m) => m.total), ['Profit ₱10,000', 'Profit ₱13,900'], "each month totals its Jobs' net profit across Modes, the loss included");
+    const row = (name) => page.eval(`(() => { const li = [...document.querySelectorAll('.ledger-job')].find((e) => e.querySelector('.ledger-job-name').textContent.trim() === ${JSON.stringify(name)}); return { text: li.innerText, loss: li.classList.contains('is-loss-row'), profitClass: li.querySelector('.ledger-job-profit').className, color: getComputedStyle(li.querySelector('.ledger-job-profit')).color }; })()`);
+    const loss = await row('Mall weekend');
+    const win = await row('Santos wedding');
+    j.check(/Sun, Dec 6/.test(loss.text) && /Retail Booth/.test(loss.text) && /₱-1,250/.test(loss.text), 'a row shows name, date, Mode and net profit', loss.text);
+    j.check(loss.loss && /is-loss/.test(loss.profitClass) && /Loss/.test(loss.text), 'a loss row is marked as a loss, in words and style', loss);
+    j.check(!win.loss && /is-profit/.test(win.profitClass) && loss.color !== win.color, 'a loss looks different from a profit (--loss vs --profit)', [loss.color, win.color]);
+    await j.shot('ledger-months');
+
+    // 5. Tap a Job: its full breakdown, inputs included.
+    await page.click(el(`[...document.querySelectorAll('.ledger-job-open')].find((b) => b.textContent.includes('Mall weekend'))`), 'open Mall weekend');
+    await page.waitUntil(`!!document.querySelector('dialog.job-details-sheet[open]')`, { label: 'breakdown open' });
+    const details = await page.eval(`document.querySelector('dialog.job-details-sheet[open]').innerText`);
+    for (const [label, re] of [
+      ['name and Mode', /Mall weekend[\s\S]*Retail Booth/],
+      ['net profit', /Net profit\s*₱-1,250/],
+      ['photo sales with copies and price', /Photo sales\s*60 copies × ₱150\s*₱9,000/],
+      ['space rental', /Space rental\s*₱3,500/],
+      ['staff with headcount and pay', /Staff\s*2 people × ₱500\s*₱1,000/],
+      ['the custom Misc Fee row', /Parking\s*₱250/],
+    ]) j.check(re.test(details), `the breakdown shows ${label}`, details.replace(/\s+/g, ' ').slice(0, 300));
+    j.check(!/Magnet Add-ons/.test(details), 'a custom row that came to nothing is left out');
+    await j.shot('job-breakdown');
+    await page.viewport(320, 700);
+    const sheet = await page.eval(`(() => { const r = document.querySelector('dialog.job-details-sheet[open]').getBoundingClientRect(); return { left: r.left, right: r.right, width: document.documentElement.scrollWidth }; })()`);
+    j.check(sheet.left >= 0 && sheet.right <= 320 && sheet.width <= 320, '320px: the breakdown fits the screen', sheet);
+    await j.shot('job-breakdown-320');
+    await page.click(el(`byText('dialog.job-details-sheet button', 'Close')`), 'Close');
+    await page.waitUntil(`!document.querySelector('dialog[open]')`, { label: 'breakdown closed' });
+    j.check((await page.eval('document.documentElement.scrollWidth')) <= 320, '320px: the Ledger with Jobs has no horizontal overflow');
+    await j.shot('ledger-320');
+    await page.viewport(390, 844);
+
+    // 6. Offline: the Ledger says it needs a connection instead of looking empty.
+    await nav('Calculator');
+    await page.send('Network.emulateNetworkConditions', { offline: true, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+    try {
+      await nav('Ledger');
+      await page.waitUntil(`/needs an internet connection/.test(document.querySelector('.ledger-jobs [role=alert]')?.textContent ?? '')`, { label: 'offline message' });
+      const offline = await jobsText();
+      j.check(!/No Jobs yet/.test(offline) && !/Santos wedding/.test(offline), 'offline: says it needs a connection, with no empty-looking list', offline);
+      await j.shot('ledger-offline');
+    } finally {
+      await page.send('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+    }
+    await page.click(el(`byText('.ledger-jobs button', 'Try again')`), 'Try again');
+    await page.waitUntil(`document.querySelectorAll('.ledger-job').length === 3`, { label: 'Jobs back after reconnecting' });
+    j.check(true, 'back online, Try again loads the Jobs');
+  },
+
   async provisioning(j) {
     const out = join(j.dir, 'transcript.txt');
     try {

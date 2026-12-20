@@ -4,6 +4,7 @@ import type { Quotes } from '../hooks/useQuotes';
 import { busyText, type CalculatorTask } from '../lib/quotes';
 import type { Quote } from '../lib/repository';
 import ConfirmSheet from './ConfirmSheet';
+import LedgerJobs from './LedgerJobs';
 import UpcomingQuotes from './UpcomingQuotes';
 
 interface LedgerProps {
@@ -17,8 +18,9 @@ interface LedgerProps {
 
 /**
  * The Ledger (CONTEXT.md § Ledger): the chronological history of a user's
- * Jobs and Business Costs, with profit totalled by month. Listing Jobs isn't
- * built yet (issue #18), so this explains what will appear here.
+ * Jobs and Business Costs, with profit totalled by month. Signed in, the Jobs
+ * section below Upcoming lists Jobs by month with each month's profit
+ * (issue #18); otherwise this explains what will appear here.
  *
  * Signed in, the Upcoming section lists the Account's Quotes (issue #17).
  * "Log a Job" opens the Calculator in Job-entry state (issue #28); signed out,
@@ -71,33 +73,46 @@ function Ledger({ quotes, task, onLogJob, onOpenQuote, onGoToCalculator }: Ledge
           <p className="quote-sheet-text">{busyText(task)}</p>
         </ConfirmSheet>
       )}
-      <div className="placeholder-art" aria-hidden="true">
-        <NotebookText size={36} />
-      </div>
-      <p className="placeholder-lead">Your Jobs and Business Costs will live here.</p>
-      <p className="placeholder-body">
-        A Job is an event that really happened. You log it afterwards, from its
-        Quote or on its own. Business Costs are what you spend on the business
-        itself, like equipment, repairs, and supplies.
-      </p>
-      <p className="placeholder-body">
-        Each month, the Ledger adds up your Jobs' profit and takes away your
-        Business Costs, so you can see how the business is really doing. For a
-        Job that began as a Quote, you'll also see how it turned out compared
-        with what you expected.
-      </p>
-      {quotes ? (
-        <p className="placeholder-body placeholder-note">
-          {quotes.access === 'signed-in'
-            ? 'The Jobs you log will be listed here, with profit added up by month, in a future update. Business Costs are coming too.'
-            : 'The Ledger needs an Account so it can follow you to every device and survive a cleared cache. Sign in on the Account tab to see your saved Quotes and log Jobs here.'}
-        </p>
+      {quotes?.access === 'signed-in' ? (
+        <>
+          <LedgerJobs repository={quotes.repository} />
+          <p className="placeholder-body placeholder-note">
+            Business Costs, like equipment, repairs and supplies, are coming in
+            a future update. The Ledger will take them away from each month's
+            profit.
+          </p>
+        </>
       ) : (
-        <p className="placeholder-body placeholder-note">
-          The Ledger needs an Account so it can follow you to every device and
-          survive a cleared cache. Sign-in isn't available yet — it's coming in a
-          future update.
-        </p>
+        <>
+          <div className="placeholder-art" aria-hidden="true">
+            <NotebookText size={36} />
+          </div>
+          <p className="placeholder-lead">Your Jobs and Business Costs will live here.</p>
+          <p className="placeholder-body">
+            A Job is an event that really happened. You log it afterwards, from its
+            Quote or on its own. Business Costs are what you spend on the business
+            itself, like equipment, repairs, and supplies.
+          </p>
+          <p className="placeholder-body">
+            Each month, the Ledger adds up your Jobs' profit and takes away your
+            Business Costs, so you can see how the business is really doing. For a
+            Job that began as a Quote, you'll also see how it turned out compared
+            with what you expected.
+          </p>
+          {quotes ? (
+            <p className="placeholder-body placeholder-note">
+              The Ledger needs an Account so it can follow you to every device
+              and survive a cleared cache. Sign in on the Account tab to see your
+              saved Quotes and Jobs here.
+            </p>
+          ) : (
+            <p className="placeholder-body placeholder-note">
+              The Ledger needs an Account so it can follow you to every device and
+              survive a cleared cache. Sign-in isn't available yet — it's coming in a
+              future update.
+            </p>
+          )}
+        </>
       )}
     </section>
   );
