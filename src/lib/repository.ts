@@ -58,7 +58,9 @@ export type RepositoryError =
   | { kind: 'signed-out' }
   | { kind: 'unreachable' }
   | { kind: 'rejected'; status: number }
-  | { kind: 'invalid-response' };
+  | { kind: 'invalid-response' }
+  /** The record is gone, or belongs to another Account: RLS makes the two look the same. */
+  | { kind: 'not-found' };
 
 export type Result<T> = { ok: true; value: T } | { ok: false; error: RepositoryError };
 
@@ -66,6 +68,13 @@ export interface Repository {
   saveQuote(draft: QuoteDraft): Promise<Result<Quote>>;
   /** Every Quote of the signed-in Account, latest event date first. */
   listQuotes(): Promise<Result<Quote[]>>;
+  /**
+   * Saves new figures over an existing Quote. `not-found` when it was deleted
+   * meanwhile or isn't this Account's, so an edit can never create a Quote.
+   */
+  updateQuote(id: string, draft: QuoteDraft): Promise<Result<Quote>>;
+  /** Deletes one Quote. `not-found` when it is already gone or not this Account's. */
+  deleteQuote(id: string): Promise<Result<{ id: string }>>;
   saveJob(draft: JobDraft): Promise<Result<Job>>;
   /** Every Job of the signed-in Account, latest Job date first. */
   listJobs(): Promise<Result<Job[]>>;
@@ -231,6 +240,24 @@ function parseList<T>(parse: (row: unknown) => T | null) {
   };
 }
 
+/**
+ * An update or delete filtered by id comes back as the rows it touched: one,
+ * or none when RLS hides the row or it is already gone.
+ */
+function parseTouched<T>(parse: (row: unknown) => T | null) {
+  return (body: unknown): T | NotFound | null => {
+    if (!Array.isArray(body)) return null;
+    if (body.length === 0) return NOT_FOUND;
+    return body.length === 1 ? parse(body[0]) : null;
+  };
+}
+
+const NOT_FOUND = Symbol('not-found');
+type NotFound = typeof NOT_FOUND;
+
+/** PostgREST filter for one row by id. */
+const byId = (id: string) => `id=eq.${encodeURIComponent(id)}`;
+
 /** A save must come back as exactly the one row written, fully readable. */
 function parseSaved<T>(parse: (row: unknown) => T | null) {
   return (body: unknown): T | null => (Array.isArray(body) && body.length === 1 ? parse(body[0]) : null);
@@ -266,10 +293,10 @@ export function createRepository(deps: RepositoryDeps): Repository {
    * caller's value, or null when it is not what was promised.
    */
   async function request<T>(
-    method: 'GET' | 'POST',
+    method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
     pathAndQuery: string,
     body: unknown,
-    parse: (json: unknown) => T | null,
+    parse: (json: unknown) => T | NotFound | null,
   ): Promise<Result<T>> {
     let response: Response;
     try {
@@ -280,7 +307,7 @@ export function createRepository(deps: RepositoryDeps): Repository {
         Accept: 'application/json',
       };
       if (body !== undefined) headers['Content-Type'] = 'application/json';
-      if (method === 'POST') headers.Prefer = 'return=representation';
+      if (method !== 'GET') headers.Prefer = 'return=representation';
       response = await deps.fetch(`${deps.url}${pathAndQuery}`, {
         method,
         headers,
@@ -298,6 +325,7 @@ export function createRepository(deps: RepositoryDeps): Repository {
       return { ok: false, error: { kind: 'invalid-response' } };
     }
     const value = parse(json);
+    if (value === NOT_FOUND) return { ok: false, error: { kind: 'not-found' } };
     return value === null
       ? { ok: false, error: { kind: 'invalid-response' } }
       : { ok: true, value };
@@ -307,6 +335,10 @@ export function createRepository(deps: RepositoryDeps): Repository {
     saveQuote: (draft) => request('POST', '/quotes', quoteRow(draft), parseSaved(parseQuote)),
     listQuotes: () =>
       request('GET', '/quotes?select=*&order=event_date.desc,created_at.desc', undefined, parseList(parseQuote)),
+    updateQuote: (id, draft) => request('PATCH', `/quotes?${byId(id)}`, quoteRow(draft), parseTouched(parseQuote)),
+    deleteQuote: (id) =>
+      request('DELETE', `/quotes?${byId(id)}&select=id`, undefined, parseTouched((row) =>
+        isRecord(row) && row.id === id ? { id } : null)),
     saveJob: (draft) => request('POST', '/jobs', jobRow(draft), parseSaved(parseJob)),
     listJobs: () =>
       request('GET', '/jobs?select=*&order=job_date.desc,created_at.desc', undefined, parseList(parseJob)),

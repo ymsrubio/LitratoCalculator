@@ -1,6 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import type { AuthState } from './auth';
-import { formatEventDate, listErrorText, QUOTE_SAVE_COPY, quoteAccess } from './quotes';
+import {
+  busyText,
+  deleteErrorText,
+  deleteQuestion,
+  formatEventDate,
+  listErrorText,
+  QUOTE_EDIT_COPY,
+  QUOTE_SAVE_COPY,
+  quoteAccess,
+  quoteEditBanner,
+} from './quotes';
 import { toIsoDate, type RepositoryError } from './repository';
 
 const signedIn: AuthState = { status: 'signed-in', account: { name: 'Lorna', email: 'l@example.com' }, problem: null };
@@ -50,5 +60,47 @@ describe('formatEventDate', () => {
   it('shows the stored calendar day', () => {
     expect(formatEventDate(toIsoDate('2027-03-14')!)).toBe('Sun, Mar 14, 2027');
     expect(formatEventDate(toIsoDate('2027-01-01')!)).toBe('Fri, Jan 1, 2027');
+  });
+});
+
+describe('Quote editing copy', () => {
+  const errors: RepositoryError[] = [
+    { kind: 'signed-out' },
+    { kind: 'unreachable' },
+    { kind: 'rejected', status: 500 },
+    { kind: 'invalid-response' },
+  ];
+
+  it('says an edit updates the Quote rather than saving a new one', () => {
+    expect(QUOTE_EDIT_COPY.trigger).toBe('Save changes');
+    expect(QUOTE_EDIT_COPY.saved('Cruz wedding')).toBe('Updated Quote: Cruz wedding');
+    expect(JSON.stringify({ ...QUOTE_EDIT_COPY, saved: '' })).not.toMatch(/Job/);
+  });
+
+  it('names the Quote and its date in the banner, and says what Cancel does', () => {
+    const banner = quoteEditBanner('Cruz wedding', toIsoDate('2027-03-14')!);
+    expect(banner.text).toMatch(/Cruz wedding/);
+    expect(banner.text).toMatch(/Sun, Mar 14, 2027/);
+    expect(banner.text).toMatch(/Cancel puts back/);
+  });
+
+  it('asks before deleting, by name, and warns it is permanent', () => {
+    const q = deleteQuestion('Cruz wedding');
+    expect(q.text).toMatch(/Cruz wedding/);
+    expect(q.text).toMatch(/can't be undone/);
+    expect(q.keep).not.toBe(q.confirm);
+  });
+
+  it('says a failed delete deleted nothing, in plain words', () => {
+    for (const error of errors) {
+      expect(deleteErrorText(error)).toMatch(/not deleted/);
+      expect(deleteErrorText(error)).not.toMatch(/\d{3}/);
+    }
+    expect(deleteErrorText({ kind: 'not-found' })).toMatch(/already deleted/);
+  });
+
+  it('explains what is in the way of opening a Quote', () => {
+    expect(busyText({ kind: 'job' })).toMatch(/logging a Job/);
+    expect(busyText({ kind: 'quote', name: 'Reyes debut' })).toMatch(/Reyes debut/);
   });
 });

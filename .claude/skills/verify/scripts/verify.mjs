@@ -775,6 +775,186 @@ const JOURNEYS = {
     await j.shot('ledger-320');
   },
 
+  async 'edit-quotes'(j) {
+    const { page } = j;
+    const nav = (label) => page.click(el(`byText('nav.bottom-nav .bottom-nav-item', ${JSON.stringify(label)})`), `nav ${label}`);
+    const sheetText = () => page.eval(`document.querySelector('dialog.quote-sheet[open]')?.innerText ?? ''`);
+    const sheetOpen = (cls = 'quote-sheet') => page.waitUntil(`!!document.querySelector('dialog.${cls}[open]')`, { label: `${cls} open` });
+    const sheetClosed = () => page.waitUntil(`!document.querySelector('dialog[open]')`, { label: 'every sheet closed' });
+    const sheetButton = (text) => el(`byText('dialog[open] button', ${JSON.stringify(text)})`);
+    const actionLabels = () => page.eval(el(`[...document.querySelectorAll('.actions-bar > button')].filter(visible).map((b) => b.textContent.trim())`));
+    const bannerShown = () => page.eval(el(`visible(document.querySelector('.quote-edit-banner'))`));
+    const rowNames = () => page.eval(`[...document.querySelectorAll('.upcoming-item-name')].map((e) => e.textContent.trim())`);
+    const openRow = async (name) => {
+      await page.click(el(`[...document.querySelectorAll('.upcoming-item-open')].find((b) => b.querySelector('.upcoming-item-name').textContent.trim() === ${JSON.stringify(name)})`), `open ${name}`);
+    };
+    const binFor = (name) => el(`[...document.querySelectorAll('.upcoming-item')].find((li) => li.querySelector('.upcoming-item-name').textContent.trim() === ${JSON.stringify(name)})?.querySelector('.upcoming-item-delete')`);
+    const toLedgerList = async (count) => {
+      await nav('Ledger');
+      await page.waitUntil(`document.querySelectorAll('.upcoming-item').length === ${count}`, { label: `${count} Upcoming rows` });
+    };
+    const writes = (fake, method) => fake.state.requests.filter((r) => r.method === method && r.path === '/db/rest/v1/quotes');
+
+    // 1. Sign-in unset: nothing to open, change or delete.
+    await openApp(page, await serverUrl('dev-auth-unconfigured'));
+    j.check(await page.eval(`!document.querySelector('.quote-edit-banner, .save-quote-changes-btn, .upcoming-item-open, .upcoming-item-delete')`), 'unconfigured: no Quote editing, opening or deleting anywhere');
+
+    // 2. Signed in, with two saved Quotes and an unsaved calculation on screen.
+    const fake = await fakeNeon();
+    const seedInputs = {
+      mode: 'retail', rentalPrice: 15000, sellingPricePerPrint: 180, printsSoldQty: 200, spaceRentalCost: 4000,
+      commissionRate: 20, printCost: 12, printQty: 100, employeeCost: 500, employeeCount: 2, transportCost: 1000,
+      miscFees: [
+        { id: 'm1', name: 'Food / Crew Meals', type: 'unit', amount: 0, unitCount: 2, unitPrice: 150 },
+        { id: 'm2', name: 'Lights rental', type: 'flat', amount: 800, unitCount: 0, unitPrice: 0 },
+      ],
+      revenueItems: [{ id: 'r1', name: 'Magnet Add-ons', type: 'unit', amount: 0, unitCount: 10, unitPrice: 50 }],
+    };
+    const seed = (id, name, date, inputs, net) => ({
+      id, user_id: 'verify-user', name, event_date: date, mode: inputs.mode, inputs,
+      gross_revenue: 1, total_expenses: 1, net_profit: net, profit_margin: 1, break_even_copies: null, breakdown: {},
+      created_at: '2026-12-01T00:00:00.000Z',
+    });
+    fake.state.quotes = [
+      seed('q-a', 'Cruz wedding', '2027-03-14', seedInputs, 27000),
+      seed('q-b', 'Reyes debut', '2027-05-02', { ...seedInputs, mode: 'package', rentalPrice: 20000 }, 16500),
+    ];
+    const requestsBefore = fake.state.requests.length;
+    await openApp(page, await serverUrl('dev-quotes-signed-in'));
+    await page.click(el(`byText('.stepper-btn', '+ 1k')`), '+ 1k');
+    await page.click(el(`byText('.stepper-btn', '+ 1k')`), '+ 1k');
+    const before = await readouts(page);
+    j.eq([before.mode, before.net], ['💼 Package Rental', 13500], 'an unsaved calculation is on screen');
+
+    // 3. Open a Quote: its Mode and every input, custom rows included, come back.
+    await toLedgerList(2);
+    j.check((await page.eval(`document.querySelector('.upcoming-hint')?.textContent ?? ''`)).includes('Tap a Quote'), 'Upcoming says a Quote can be tapped to change it');
+    await openRow('Cruz wedding');
+    await page.waitUntil(el(`visible(document.querySelector('.quote-edit-banner'))`), { label: 'editing banner' });
+    const opened = await readouts(page);
+    j.eq([opened.mode, opened.revenue, opened.expenses, opened.net], ['🏪 Retail Booth', 36500, 9500, 27000], 'the Quote opens in its Mode with every input restored');
+    j.check(await page.eval(el(`!!card('Lights rental')`)), 'the Quote’s custom Misc Fee row is restored');
+    j.check(/Cruz wedding/.test(await page.eval(`document.querySelector('.quote-edit-banner').innerText`)), 'the banner names the Quote being changed');
+    j.eq((await actionLabels())[0], 'Save changes', 'Save changes takes the place of Save as Quote');
+    await j.shot('quote-opened');
+
+    // 4. Change it and save it back over the same Quote.
+    await page.click(el(`byText('.stepper-btn', '+ 500')`), '+ 500 space rental');
+    j.eq((await readouts(page)).net, 26500, 'the change shows in the profit');
+    await page.click(el(`document.querySelector('.save-quote-changes-btn')`), 'Save changes');
+    await sheetOpen();
+    j.eq(await page.eval(`[document.querySelector('dialog[open] input[name=record-name]').value, document.querySelector('dialog[open] input[type=date]').value]`), ['Cruz wedding', '2027-03-14'], 'the sheet starts with the Quote’s name and date');
+    await page.fill(el(`document.querySelector('dialog[open] input[name=record-name]')`), 'Cruz–Santos wedding', 'rename');
+    fake.state.failNextWrite = true;
+    await page.click(sheetButton('Save changes'), 'Save changes (server fails)');
+    await page.waitUntil(`/not saved/.test(document.querySelector('dialog[open] [role=alert]')?.textContent ?? '')`, { label: 'update failure message' });
+    j.check(await bannerShown(), 'a failed update keeps editing, with the sheet open');
+    await page.click(sheetButton('Save changes'), 'Save changes');
+    await waitToast(page, 'Updated Quote: Cruz–Santos wedding');
+    const patches = writes(fake, 'PATCH');
+    j.eq(patches.at(-1)?.search, '?id=eq.q-a', 'the save updates that Quote by id');
+    j.eq(patches.at(-1)?.headers.authorization, `Bearer ${FAKE_JWT}`, 'the update carries the Neon Auth JWT');
+    const sent = JSON.parse(patches.at(-1).body);
+    j.check(!('user_id' in sent) && !('id' in sent), 'the update sends no user id and no id in the body', Object.keys(sent));
+    j.eq(fake.state.requests.slice(requestsBefore).filter((r) => r.method === 'POST' && r.path === '/db/rest/v1/quotes').length, 0, 'no new Quote was created');
+    j.eq(fake.state.quotes.length, 2, 'there are still two Quotes');
+    const stored = fake.state.quotes.find((q) => q.id === 'q-a');
+    j.eq([stored.name, stored.net_profit, stored.inputs.spaceRentalCost, stored.inputs.miscFees.length], ['Cruz–Santos wedding', 26500, 4500, 2], 'the Quote holds the new name, figures and inputs');
+
+    // 5. Saving puts back the calculation that was on screen, in autosave too.
+    await sheetClosed();
+    j.check(!(await bannerShown()), 'saving ends editing');
+    const after = await readouts(page);
+    j.eq([after.mode, after.net], [before.mode, before.net], 'the earlier unsaved calculation is back on screen');
+    j.eq(await page.eval(`JSON.parse(localStorage.getItem('litrato-calculator:calculator-state:v1')).rentalPrice`), 17000, 'and back in autosave');
+    j.eq((await actionLabels())[0], 'Save as Quote', 'Save as Quote is back');
+
+    // 6. Upcoming reflects the change at once.
+    await toLedgerList(2);
+    const changed = await page.eval(`[...document.querySelectorAll('.upcoming-item')].map((li) => li.innerText).find((t) => t.includes('Cruz–Santos')) ?? ''`);
+    j.check(/Cruz–Santos wedding/.test(changed) && /₱26,500/.test(changed), 'Upcoming shows the new name and profit', changed);
+    await j.shot('upcoming-after-edit');
+
+    // 7. Cancel puts the earlier numbers back and saves nothing.
+    const patchCount = writes(fake, 'PATCH').length;
+    await openRow('Reyes debut');
+    await page.waitUntil(el(`visible(document.querySelector('.quote-edit-banner'))`), { label: 'editing banner' });
+    j.eq((await readouts(page)).revenue, 20000, 'the second Quote opens with its own numbers');
+    await page.click(el(`byText('.stepper-btn', '+ 1k')`), '+ 1k');
+    await page.click(el(`document.querySelector('.quote-edit-cancel')`), 'Cancel editing');
+    await page.waitUntil(el(`!visible(document.querySelector('.quote-edit-banner'))`), { label: 'banner gone' });
+    j.eq((await readouts(page)).net, before.net, 'Cancel puts the earlier calculation back');
+    j.eq(writes(fake, 'PATCH').length, patchCount, 'Cancel saves nothing');
+
+    // 8. A reload while editing keeps editing that Quote, and the earlier numbers.
+    await toLedgerList(2);
+    await openRow('Reyes debut');
+    await page.waitUntil(el(`visible(document.querySelector('.quote-edit-banner'))`), { label: 'editing banner' });
+    await page.click(el(`byText('.stepper-btn', '+ 1k')`), '+ 1k');
+    await sleep(600);
+    await page.reload();
+    await page.waitUntil(el(`visible(document.querySelector('.profit-main-value'))`), { label: 'Calculator after reload' });
+    await page.waitUntil(el(`visible(document.querySelector('.quote-edit-banner'))`), { label: 'editing banner after reload' });
+    j.check(/Reyes debut/.test(await page.eval(`document.querySelector('.quote-edit-banner').innerText`)), 'after a reload, the same Quote is still being changed');
+    j.eq((await readouts(page)).revenue, 21000, 'after a reload, the change is still on screen');
+    await j.shot('editing-after-reload');
+
+    // 9. While a Quote is open, another can't replace it, and neither can Job entry.
+    await page.waitUntil(`!document.querySelector('.save-quote-changes-btn')?.disabled`, { label: 'signed in again' });
+    await toLedgerList(2);
+    await openRow('Cruz–Santos wedding');
+    await sheetOpen('busy-sheet');
+    j.check(/Reyes debut/.test(await sheetText()) && /first/.test(await sheetText()), 'opening another Quote explains what is in the way', await sheetText());
+    await j.shot('busy');
+    await page.click(sheetButton('Not now'), 'Not now');
+    await sheetClosed();
+    await page.click(el(`byText('.log-job-btn', 'Log a Job')`), 'Log a Job while editing');
+    await sheetOpen('busy-sheet');
+    j.check(/Reyes debut/.test(await sheetText()), 'Log a Job while editing explains instead of starting');
+    await page.click(sheetButton('Go to Calculator'), 'Go to Calculator');
+    await page.waitUntil(el(`visible(document.querySelector('.quote-edit-banner'))`), { label: 'back on the Quote being changed' });
+    j.check(await page.eval(el(`!visible(document.querySelector('.job-entry-banner'))`)), 'Job entry did not start');
+    await page.click(el(`document.querySelector('.quote-edit-cancel')`), 'Cancel editing');
+    await page.waitUntil(el(`!visible(document.querySelector('.quote-edit-banner'))`), { label: 'banner gone' });
+    j.eq((await readouts(page)).net, before.net, 'Cancel after a reload still puts the earlier calculation back');
+
+    // 10. Delete asks first, in plain words; Keep it keeps it; a failure deletes nothing.
+    await toLedgerList(2);
+    await page.click(binFor('Reyes debut'), 'bin for Reyes debut');
+    await sheetOpen('delete-quote-sheet');
+    const question = await sheetText();
+    j.check(/Delete this Quote\?/.test(question) && /Reyes debut/.test(question) && /can't be undone/.test(question), 'deleting asks first, by name, and says it can’t be undone', question);
+    await j.shot('delete-question');
+    await page.click(sheetButton('Keep it'), 'Keep it');
+    await sheetClosed();
+    j.eq(writes(fake, 'DELETE').length, 0, 'Keep it sends nothing');
+    j.eq((await rowNames()).length, 2, 'Keep it keeps the Quote');
+    await page.click(binFor('Reyes debut'), 'bin for Reyes debut');
+    await sheetOpen('delete-quote-sheet');
+    fake.state.failNextWrite = true;
+    await page.click(sheetButton('Delete Quote'), 'Delete Quote (server fails)');
+    await page.waitUntil(`/not deleted/.test(document.querySelector('dialog[open] [role=alert]')?.textContent ?? '')`, { label: 'delete failure message' });
+    j.eq(fake.state.quotes.length, 2, 'a failed delete deleted nothing');
+    await page.click(sheetButton('Delete Quote'), 'Delete Quote');
+    await page.waitUntil(`document.querySelectorAll('.upcoming-item').length === 1`, { label: 'row leaves Upcoming' });
+    j.eq(await rowNames(), ['Cruz–Santos wedding'], 'Upcoming drops the deleted Quote at once');
+    j.check(/Deleted Quote: Reyes debut/.test(await page.eval(`document.querySelector('.upcoming-notice')?.textContent ?? ''`)), 'the Ledger confirms the delete');
+    j.eq(writes(fake, 'DELETE').at(-1)?.search, '?id=eq.q-b&select=id', 'the delete names that Quote by id');
+    j.eq(fake.state.quotes.map((q) => q.id), ['q-a'], 'only that Quote was deleted');
+    await j.shot('after-delete');
+
+    // 11. 320px: rows, bins and the delete question fit.
+    await page.viewport(320, 700);
+    const fit = await page.eval(`(() => { const b = document.querySelector('.upcoming-item-delete').getBoundingClientRect(); return { width: document.documentElement.scrollWidth, bin: [Math.round(b.width), Math.round(b.height)] }; })()`);
+    j.check(fit.width <= 320 && fit.bin[0] >= 44 && fit.bin[1] >= 44, '320px: Upcoming fits and the bin is at least 44px', fit);
+    await page.click(binFor('Cruz–Santos wedding'), 'bin at 320px');
+    await sheetOpen('delete-quote-sheet');
+    const sheet = await page.eval(`(() => { const r = document.querySelector('dialog[open]').getBoundingClientRect(); return { left: r.left, right: r.right }; })()`);
+    j.check(sheet.left >= 0 && sheet.right <= 320, '320px: the delete question fits the screen', sheet);
+    await page.click(sheetButton('Keep it'), 'Keep it');
+    await j.shot('320-upcoming');
+  },
+
   async provisioning(j) {
     const out = join(j.dir, 'transcript.txt');
     try {

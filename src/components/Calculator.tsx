@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useMemo } from 'react';
+import { useState, useRef, useEffect, useMemo, useImperativeHandle, type Ref } from 'react';
 import { toBlob } from 'html-to-image';
 import {
   Copy,
@@ -12,9 +12,10 @@ import { calculate, type CalculationInputs, type LineItem, type Mode } from '../
 import { clearState, defaultState, loadState, saveState } from '../lib/persistence';
 import type { Quotes } from '../hooks/useQuotes';
 import SaveSheet from './SaveSheet';
-import { QUOTE_SAVE_COPY } from '../lib/quotes';
+import { QUOTE_EDIT_COPY, QUOTE_SAVE_COPY, quoteEditBanner } from '../lib/quotes';
 import { JOB_ENTRY_BANNER, JOB_SAVE_COPY, localToday } from '../lib/jobs';
 import { clearJobEntryBefore, loadJobEntryBefore, saveJobEntryBefore } from '../lib/job-entry';
+import { clearQuoteEdit, loadQuoteEdit, saveQuoteEdit, type QuoteRef } from '../lib/quote-edit';
 
 /**
  * How long typing has to pause before the calculation is written to storage.
@@ -42,14 +43,29 @@ export type CustomRevenueItem = LineItem;
  * and Save Job takes Save as Quote's place. The numbers from before Job entry
  * are kept (src/lib/job-entry.ts) and put back, on screen and in autosave,
  * when Cancel or a saved Job leaves it.
+ *
+ * A Quote opened from Upcoming (`quoteEdit`, issue #27) works the same way:
+ * its numbers replace the ones on screen, which are kept (src/lib/quote-edit.ts)
+ * and put back when Cancel or Save changes ends editing. Save changes updates
+ * that Quote rather than saving a new one.
  */
 interface CalculatorProps {
   quotes: Quotes | null;
   jobEntry: boolean;
   onLeaveJobEntry: () => void;
+  /** The Quote open from Upcoming (issue #27), or null. Never set together with jobEntry. */
+  quoteEdit: QuoteRef | null;
+  onLeaveQuoteEdit: () => void;
+  /** How the App loads a Quote's numbers: from the tap, not from an effect. */
+  ref?: Ref<CalculatorHandle>;
 }
 
-function Calculator({ quotes, jobEntry, onLeaveJobEntry }: CalculatorProps) {
+export interface CalculatorHandle {
+  /** Keeps the numbers on screen, then shows the Quote's. */
+  openQuote(quote: QuoteRef, inputs: CalculationInputs): void;
+}
+
+function Calculator({ quotes, jobEntry, onLeaveJobEntry, quoteEdit, onLeaveQuoteEdit, ref }: CalculatorProps) {
   const appCardRef = useRef<HTMLDivElement>(null);
 
   // Fixed currency symbol (Philippine Peso only)
@@ -293,6 +309,36 @@ function Calculator({ quotes, jobEntry, onLeaveJobEntry }: CalculatorProps) {
       saveState(before);
     }
     onLeaveJobEntry();
+  };
+
+  // Opening a Quote replaces these numbers with the Quote's, so the ones on
+  // screen are kept first and put back when editing ends. A copy left by a
+  // reload while editing is picked up on the first render, and then the
+  // numbers on screen (from autosave) are already the edited ones.
+  const [storedEdit] = useState(loadQuoteEdit);
+  const beforeQuoteEdit = useRef<CalculationInputs | null>(storedEdit?.before ?? null);
+  useImperativeHandle(ref, () => ({
+    openQuote(quote: QuoteRef, quoteInputs: CalculationInputs) {
+      // Only the first open keeps a copy: the App never opens a second Quote
+      // over one being edited, and if it did, the earlier numbers must win.
+      beforeQuoteEdit.current ??= latestInputs.current;
+      saveQuoteEdit({ quote, before: beforeQuoteEdit.current });
+      applyInputs(quoteInputs);
+    },
+  }));
+
+  const editBanner = quoteEdit ? quoteEditBanner(quoteEdit.name, quoteEdit.eventDate) : null;
+
+  /** Ends Quote editing, by Cancel or saved changes, and brings back the earlier numbers. */
+  const leaveQuoteEdit = () => {
+    const before = beforeQuoteEdit.current;
+    beforeQuoteEdit.current = null;
+    clearQuoteEdit();
+    if (before) {
+      applyInputs(before);
+      saveState(before);
+    }
+    onLeaveQuoteEdit();
   };
 
   useEffect(() => {
@@ -1061,6 +1107,18 @@ ${miscText}
         </section>
       )}
 
+      {quotes && quoteEdit && editBanner && (
+        <section className="quote-edit-banner" aria-labelledby="quote-edit-title">
+          <div className="quote-edit-text">
+            <h2 id="quote-edit-title" className="quote-edit-title">{editBanner.title}</h2>
+            <p>{editBanner.text}</p>
+          </div>
+          <button type="button" className="form-btn-cancel quote-edit-cancel" onClick={leaveQuoteEdit}>
+            {editBanner.cancel}
+          </button>
+        </section>
+      )}
+
       {/* Tab Bar Mode Switcher */}
       <nav className="tab-bar">
         <button
@@ -1501,7 +1559,26 @@ ${miscText}
             }}
           />
         )}
-        {quotes && !jobEntry && (
+        {quotes && quoteEdit && (
+          <SaveSheet
+            key={`edit-${quoteEdit.id}`}
+            quotes={quotes}
+            copy={QUOTE_EDIT_COPY}
+            triggerClassName="save-quote-changes-btn"
+            inputs={inputs}
+            figures={result}
+            formatMoney={formatVal}
+            initialName={quoteEdit.name}
+            initialDate={() => quoteEdit.eventDate}
+            save={({ name, date }) =>
+              quotes.repository.updateQuote(quoteEdit.id, { name, eventDate: date, inputs, figures: result })}
+            onSaved={(name) => {
+              leaveQuoteEdit();
+              triggerToast(QUOTE_EDIT_COPY.saved(name));
+            }}
+          />
+        )}
+        {quotes && !jobEntry && !quoteEdit && (
           <SaveSheet
             key="quote"
             quotes={quotes}

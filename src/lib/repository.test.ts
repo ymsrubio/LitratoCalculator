@@ -356,3 +356,86 @@ describe('listJobs', () => {
     expect(result.ok && result.value[0].figures.breakdown.staffCost).toBe(0);
   });
 });
+
+describe('updateQuote', () => {
+  const id = row().id;
+
+  it('patches that one Quote by id with the new columns, the JWT, and never a user id', async () => {
+    const { repo, calls } = setup(() => json([row({ name: 'Cruz–Santos wedding' })]));
+    const result = await repo.updateQuote(id, { ...draft, name: 'Cruz–Santos wedding' });
+
+    expect(calls).toHaveLength(1);
+    expect(calls[0].url).toBe(`${URL_BASE}/quotes?id=eq.${id}`);
+    expect(calls[0].init.method).toBe('PATCH');
+    expect(calls[0].init.headers).toMatchObject({
+      Authorization: 'Bearer jwt-1',
+      'Content-Type': 'application/json',
+      Prefer: 'return=representation',
+    });
+    const body = JSON.parse(calls[0].init.body as string);
+    expect(body).toMatchObject({ name: 'Cruz–Santos wedding', event_date: '2027-03-14', mode: inputs.mode, net_profit: figures.netProfit });
+    expect(body).not.toHaveProperty('user_id');
+    expect(body).not.toHaveProperty('id');
+    expect(result.ok && result.value.name).toBe('Cruz–Santos wedding');
+  });
+
+  it('escapes the id so it can only ever name one row', async () => {
+    const { repo, calls } = setup(() => json([]));
+    await repo.updateQuote('x&user_id=eq.someone', draft);
+    expect(calls[0].url).toBe(`${URL_BASE}/quotes?id=eq.x%26user_id%3Deq.someone`);
+  });
+
+  it('is not-found, and never a new Quote, when no row comes back', async () => {
+    expect(await setup(() => json([])).repo.updateQuote(id, draft)).toEqual({ ok: false, error: { kind: 'not-found' } });
+  });
+
+  it('reports invalid-response for more than one row or an unreadable row', async () => {
+    expect(await setup(() => json([row(), row()])).repo.updateQuote(id, draft)).toEqual({
+      ok: false,
+      error: { kind: 'invalid-response' },
+    });
+    expect(await setup(() => json([row({ mode: 'barter' })])).repo.updateQuote(id, draft)).toEqual({
+      ok: false,
+      error: { kind: 'invalid-response' },
+    });
+  });
+
+  it('maps signed-out and network failures like a save', async () => {
+    expect(await setup(() => json([row()]), null).repo.updateQuote(id, draft)).toEqual({ ok: false, error: { kind: 'signed-out' } });
+    expect(await setup(() => json({}, 401)).repo.updateQuote(id, draft)).toEqual({ ok: false, error: { kind: 'signed-out' } });
+    const offline = setup(() => {
+      throw new TypeError('Failed to fetch');
+    });
+    expect(await offline.repo.updateQuote(id, draft)).toEqual({ ok: false, error: { kind: 'unreachable' } });
+  });
+});
+
+describe('deleteQuote', () => {
+  const id = row().id;
+
+  it('deletes that one Quote by id and asks only for its id back', async () => {
+    const { repo, calls } = setup(() => json([{ id }]));
+    expect(await repo.deleteQuote(id)).toEqual({ ok: true, value: { id } });
+    expect(calls[0].url).toBe(`${URL_BASE}/quotes?id=eq.${id}&select=id`);
+    expect(calls[0].init.method).toBe('DELETE');
+    expect(calls[0].init.body).toBeUndefined();
+    expect(calls[0].init.headers).toMatchObject({ Authorization: 'Bearer jwt-1', Prefer: 'return=representation' });
+  });
+
+  it('is not-found when nothing was deleted', async () => {
+    expect(await setup(() => json([])).repo.deleteQuote(id)).toEqual({ ok: false, error: { kind: 'not-found' } });
+  });
+
+  it('reports invalid-response when a different row comes back', async () => {
+    expect(await setup(() => json([{ id: 'other' }])).repo.deleteQuote(id)).toEqual({
+      ok: false,
+      error: { kind: 'invalid-response' },
+    });
+  });
+
+  it('sends nothing when signed out', async () => {
+    const { repo, calls } = setup(() => json([{ id }]), null);
+    expect(await repo.deleteQuote(id)).toEqual({ ok: false, error: { kind: 'signed-out' } });
+    expect(calls).toHaveLength(0);
+  });
+});

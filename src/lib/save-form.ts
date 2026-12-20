@@ -49,6 +49,8 @@ export function saveErrorText(error: RepositoryError, noun: string): string {
       return `Your sign-in has run out, so the ${noun} was not saved. Sign in again on the Account tab, then save.`;
     case 'unreachable':
       return `Couldn't reach the server, so the ${noun} was not saved. Check your connection and try again.`;
+    case 'not-found':
+      return `This ${noun} isn't there any more, so the changes were not saved. It may have been deleted on another phone.`;
     default:
       return `Something went wrong and the ${noun} was not saved. Please try again.`;
   }
