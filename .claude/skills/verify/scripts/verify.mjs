@@ -963,7 +963,7 @@ const JOURNEYS = {
       name: m.querySelector('.ledger-month-name').textContent.trim(),
       total: m.querySelector('.ledger-month-total').textContent.replace(/\s+/g, ' ').trim(),
       totalClass: m.querySelector('.ledger-month-total .is-loss, .ledger-month-total .is-profit').className,
-      jobs: [...m.querySelectorAll('.upcoming-item-name')].map((e) => e.textContent.trim()),
+      jobs: [...m.querySelectorAll('.ledger-job-name')].map((e) => e.textContent.trim()),
     }))`);
     const toJobs = async () => {
       await nav('Ledger');
@@ -1019,7 +1019,7 @@ const JOURNEYS = {
     j.eq(listed.map((m) => m.name), ['December 2026', 'November 2026'], 'months are newest first');
     j.eq(listed.map((m) => m.jobs), [['Santos wedding', 'Mall weekend'], ['Reyes debut']], 'Jobs are newest first within each month, split by their own date');
     j.eq(listed.map((m) => m.total), ['Profit ₱10,000', 'Profit ₱13,900'], "each month totals its Jobs' net profit across Modes, the loss included");
-    const row = (name) => page.eval(`(() => { const li = [...document.querySelectorAll('.ledger-job')].find((e) => e.querySelector('.upcoming-item-name').textContent.trim() === ${JSON.stringify(name)}); return { text: li.innerText, loss: li.classList.contains('is-loss-row'), profitClass: li.querySelector('.upcoming-item-profit').className, color: getComputedStyle(li.querySelector('.upcoming-item-profit')).color }; })()`);
+    const row = (name) => page.eval(`(() => { const li = [...document.querySelectorAll('.ledger-job')].find((e) => e.querySelector('.ledger-job-name').textContent.trim() === ${JSON.stringify(name)}); return { text: li.innerText, loss: li.classList.contains('is-loss-row'), profitClass: li.querySelector('.ledger-job-profit').className, color: getComputedStyle(li.querySelector('.ledger-job-profit')).color }; })()`);
     const loss = await row('Mall weekend');
     const win = await row('Santos wedding');
     j.check(/Sun, Dec 6/.test(loss.text) && /Retail Booth/.test(loss.text) && /₱-1,250/.test(loss.text), 'a row shows name, date, Mode and net profit', loss.text);
@@ -1028,7 +1028,7 @@ const JOURNEYS = {
     await j.shot('ledger-months');
 
     // 5. Tap a Job: its full breakdown, inputs included.
-    await page.click(el(`[...document.querySelectorAll('.ledger-job .upcoming-item-open')].find((b) => b.textContent.includes('Mall weekend'))`), 'open Mall weekend');
+    await page.click(el(`[...document.querySelectorAll('.ledger-job-open')].find((b) => b.textContent.includes('Mall weekend'))`), 'open Mall weekend');
     await page.waitUntil(`!!document.querySelector('dialog.job-details-sheet[open]')`, { label: 'breakdown open' });
     const details = await page.eval(`document.querySelector('dialog.job-details-sheet[open]').innerText`);
     for (const [label, re] of [

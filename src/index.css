@@ -1203,7 +1203,8 @@ body.is-exporting-active .trash-btn,
   min-height: 44px;
 }
 
-.upcoming-list {
+.upcoming-list,
+.ledger-job-list {
   list-style: none;
   margin: 0;
   padding: 0;
@@ -1212,7 +1213,8 @@ body.is-exporting-active .trash-btn,
   gap: var(--space-2);
 }
 
-.upcoming-item {
+.upcoming-item,
+.ledger-job {
   display: flex;
   align-items: stretch;
   gap: var(--space-1);
@@ -1223,26 +1225,30 @@ body.is-exporting-active .trash-btn,
   box-shadow: 0 4px 14px var(--shadow);
 }
 
-.upcoming-item-main {
+.upcoming-item-main,
+.ledger-job-main {
   display: flex;
   flex-direction: column;
   gap: 2px;
   min-width: 0;
 }
 
-.upcoming-item-name {
+.upcoming-item-name,
+.ledger-job-name {
   font-size: var(--text-base);
   font-weight: 700;
   color: var(--text-primary);
   overflow-wrap: anywhere;
 }
 
-.upcoming-item-meta {
+.upcoming-item-meta,
+.ledger-job-meta {
   font-size: var(--text-sm);
   color: var(--text-muted);
 }
 
-.upcoming-item-profit {
+.upcoming-item-profit,
+.ledger-job-profit {
   flex-shrink: 0;
   font-size: var(--text-lg);
   font-weight: 700;
@@ -1310,7 +1316,8 @@ body.is-exporting-active .trash-btn,
 
 /* Upcoming rows open their Quote (issue #27): the whole row is the button,
    with the bin as a separate 44px target beside it. */
-.upcoming-item-open {
+.upcoming-item-open,
+.ledger-job-open {
   flex: 1;
   min-width: 0;
   min-height: 56px;
@@ -1328,7 +1335,8 @@ body.is-exporting-active .trash-btn,
   cursor: pointer;
 }
 
-.upcoming-item-open:active {
+.upcoming-item-open:active,
+.ledger-job-open:active {
   background: var(--surface);
 }
 

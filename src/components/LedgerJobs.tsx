@@ -70,25 +70,25 @@ function LedgerJobs({ repository }: { repository: Repository }) {
                   <span className={profitClass(month.netProfit)}>{formatMoney(month.netProfit)}</span>
                 </span>
               </header>
-              <ul className="upcoming-list">
+              <ul className="ledger-job-list">
                 {month.jobs.map((job) => {
                   const loss = job.figures.netProfit < 0;
                   return (
-                    <li key={job.id} className={`upcoming-item ledger-job ${loss ? 'is-loss-row' : ''}`}>
+                    <li key={job.id} className={`ledger-job ${loss ? 'is-loss-row' : ''}`}>
                       <button
                         type="button"
-                        className="upcoming-item-open"
+                        className="ledger-job-open"
                         onClick={() => setOpen(job)}
                         aria-label={`${job.name}: see the breakdown`}
                       >
-                        <span className="upcoming-item-main">
-                          <span className="upcoming-item-name">{job.name}</span>
-                          <span className="upcoming-item-meta">
+                        <span className="ledger-job-main">
+                          <span className="ledger-job-name">{job.name}</span>
+                          <span className="ledger-job-meta">
                             {formatJobDate(job.jobDate)} · {MODE_LABELS[job.inputs.mode]}
                             {loss && <span className="ledger-loss-tag"> · Loss</span>}
                           </span>
                         </span>
-                        <span className={`upcoming-item-profit ${profitClass(job.figures.netProfit)}`}>
+                        <span className={`ledger-job-profit ${profitClass(job.figures.netProfit)}`}>
                           {formatMoney(job.figures.netProfit)}
                         </span>
                       </button>
