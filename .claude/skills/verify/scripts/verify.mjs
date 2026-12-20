@@ -691,9 +691,37 @@ const JOURNEYS = {
     j.eq(await actionLabels(), ['Save as Quote', 'Copy Text', 'Save Image', 'Reset'], 'Cancel returns the Calculator to saving Quotes');
     j.check(/ESTIMATED NET PROFIT/.test(await label()), 'outside Job entry the readout is estimated again', await label());
 
+    // Job entry never costs the calculation in progress (ADR-0003): Cancel
+    // and a saved Job both put it back, on screen and in autosave.
+    const price = () => page.eval(el(`Number(row('Package Price').querySelector('input').value)`));
+    const stored = () => page.eval(`JSON.parse(localStorage.getItem('litrato-calculator:calculator-state:v1') ?? 'null')`);
+    await page.fill(el(`row('Package Price').querySelector('input')`), 20000, 'Package Price (in progress)');
+    await logJob();
+    await page.fill(el(`row('Package Price').querySelector('input')`), 9000, 'Package Price (the Job)');
+    await sleep(600);
+    j.eq((await stored()).rentalPrice, 9000, 'autosave follows the Job entry edits while in Job entry');
+    await page.click(el(`byText('.job-entry-banner button', 'Cancel')`), 'Cancel Job entry');
+    await page.waitUntil(`!document.querySelector('.job-entry-banner')`, { label: 'banner gone' });
+    j.eq(await price(), 20000, 'Cancel puts back the price from before Job entry');
+    await sleep(600);
+    j.eq((await stored()).rentalPrice, 20000, 'Cancel puts the earlier price back in autosave too');
+
+    // Signing in mid Job entry reloads the page; Job entry and the earlier
+    // numbers both survive it.
+    await logJob();
+    await page.fill(el(`row('Package Price').querySelector('input')`), 7000, 'Package Price (the Job)');
+    await sleep(600);
+    await page.reload();
+    await page.waitUntil(el(`visible(document.querySelector('.job-entry-banner'))`), { label: 'Job entry after reload' });
+    j.eq(await price(), 7000, 'after a reload, Job entry resumes with the Job numbers');
+    await page.click(el(`byText('.job-entry-banner button', 'Cancel')`), 'Cancel after reload');
+    await page.waitUntil(`!document.querySelector('.job-entry-banner')`, { label: 'banner gone' });
+    j.eq(await price(), 20000, 'Cancel after a reload still puts back the earlier price');
+
     // Log the Job's real figures: Retail Booth with an extra custom row.
     await logJob();
     await switchMode(page, 'retail');
+    j.check(await page.eval(`!document.querySelector('.breakeven-tag')`), 'Job entry shows no break-even prediction in Retail Booth');
     await addRow(page, 'misc', { name: 'Parking', flat: 250 });
     const shown = await readouts(page);
     await page.click(el(`document.querySelector('.save-job-btn')`), 'Save Job');
@@ -728,6 +756,13 @@ const JOURNEYS = {
     j.eq([sent.gross_revenue, sent.total_expenses, sent.net_profit], [shown.revenue, shown.expenses, shown.net], 'the Job records the figures on screen');
     j.check(sent.inputs.miscFees.some((r) => r.name === 'Parking' && r.amount === 250) && Array.isArray(sent.inputs.revenueItems), 'the Job records every input, custom rows included', sent.inputs.miscFees.map((r) => r.name));
     j.eq(await actionLabels(), ['Save as Quote', 'Copy Text', 'Save Image', 'Reset'], 'after logging, Save as Quote is back');
+    const modeAfter = (await readouts(page)).mode;
+    j.check(/Package Rental/.test(modeAfter), 'after a saved Job, the Calculator is back on its earlier Mode', modeAfter);
+    j.eq(await price(), 20000, 'after a saved Job, the earlier price is back');
+    j.check(await page.eval(el(`!card('Parking')`)), "after a saved Job, the Job's custom row is gone from the Calculator");
+    await sleep(600);
+    const after = await stored();
+    j.check(after.mode === 'package' && after.rentalPrice === 20000 && !after.miscFees.some((r) => r.name === 'Parking'), 'after a saved Job, autosave holds the earlier calculation', after);
 
     // 320px: the banner and the Ledger's Log a Job fit.
     await page.viewport(320, 700);

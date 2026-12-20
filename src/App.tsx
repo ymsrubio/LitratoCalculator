@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useRoute } from './hooks/useRoute';
+import { loadJobEntryBefore } from './lib/job-entry';
 import { useAuth } from './hooks/useAuth';
 import { useQuotes } from './hooks/useQuotes';
 import Calculator from './components/Calculator';
@@ -24,12 +25,14 @@ import BottomNav from './components/BottomNav';
  * are null whenever they can't work, which hides every piece of Quote UI.
  * Job-entry state (issue #28) lives here too: "Log a Job" on the Ledger
  * switches the Calculator into it, and saving or cancelling switches it off.
+ * The Calculator keeps and restores its own numbers around it.
  */
 function App() {
   const [route, navigate] = useRoute();
   const auth = useAuth();
   const quotes = useQuotes(auth);
-  const [jobEntry, setJobEntry] = useState(false);
+  // Resumes after the reload that signing in with Google causes mid Job entry.
+  const [jobEntry, setJobEntry] = useState(() => loadJobEntryBefore() !== null);
 
   const logJob = () => {
     setJobEntry(true);

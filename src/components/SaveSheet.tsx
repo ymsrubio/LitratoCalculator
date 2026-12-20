@@ -33,9 +33,13 @@ function SaveSheet({ quotes, copy, triggerClassName, inputs, figures, formatMone
   const [date, setDate] = useState(() => initialDate?.() ?? '');
   const [problem, setProblem] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  // Until the user picks a date, the starting value is re-read on every open,
+  // so a sheet first opened yesterday doesn't still offer yesterday.
+  const dateEdited = useRef(false);
 
   const open = () => {
     setProblem(null);
+    if (initialDate && !dateEdited.current) setDate(initialDate());
     dialogRef.current?.showModal();
   };
   const close = () => {
@@ -63,6 +67,7 @@ function SaveSheet({ quotes, copy, triggerClassName, inputs, figures, formatMone
     dialogRef.current?.close();
     setName('');
     setDate(initialDate?.() ?? '');
+    dateEdited.current = false;
     onSaved(result.value.name);
   };
 
@@ -109,7 +114,10 @@ function SaveSheet({ quotes, copy, triggerClassName, inputs, figures, formatMone
                 type="date"
                 name="record-date"
                 value={date}
-                onChange={(e) => setDate(e.target.value)}
+                onChange={(e) => {
+                  dateEdited.current = true;
+                  setDate(e.target.value);
+                }}
                 disabled={saving}
               />
             </label>

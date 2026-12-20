@@ -14,6 +14,7 @@ import type { Quotes } from '../hooks/useQuotes';
 import SaveSheet from './SaveSheet';
 import { QUOTE_SAVE_COPY } from '../lib/quotes';
 import { JOB_ENTRY_BANNER, JOB_SAVE_COPY, localToday } from '../lib/jobs';
+import { clearJobEntryBefore, loadJobEntryBefore, saveJobEntryBefore } from '../lib/job-entry';
 
 /**
  * How long typing has to pause before the calculation is written to storage.
@@ -38,7 +39,9 @@ export type CustomRevenueItem = LineItem;
  *
  * In Job-entry state (`jobEntry`, opened by "Log a Job" on the Ledger, issue
  * #28) the same screen and arithmetic record a Job instead: a banner says so,
- * and Save Job takes Save as Quote's place. Saving or cancelling leaves it.
+ * and Save Job takes Save as Quote's place. The numbers from before Job entry
+ * are kept (src/lib/job-entry.ts) and put back, on screen and in autosave,
+ * when Cancel or a saved Job leaves it.
  */
 interface CalculatorProps {
   quotes: Quotes | null;
@@ -247,6 +250,50 @@ function Calculator({ quotes, jobEntry, onLeaveJobEntry }: CalculatorProps) {
   useEffect(() => {
     latestInputs.current = inputs;
   }, [inputs]);
+
+  // Job entry edits these same numbers, so the calculation from before it is
+  // kept, and put back when Job entry ends. A copy left by a page reload in
+  // Job entry (signing in with Google) is picked up on the first render.
+  const [storedBefore] = useState(loadJobEntryBefore);
+  const beforeJobEntry = useRef<CalculationInputs | null>(storedBefore);
+  useEffect(() => {
+    if (jobEntry && quotes && beforeJobEntry.current === null) {
+      beforeJobEntry.current = latestInputs.current;
+      saveJobEntryBefore(latestInputs.current);
+    }
+  }, [jobEntry, quotes]);
+
+  const applyInputs = (next: CalculationInputs) => {
+    setActiveTab(next.mode);
+    setRentalPrice(next.rentalPrice);
+    setSellingPricePerPrint(next.sellingPricePerPrint);
+    setPrintsSoldQty(next.printsSoldQty);
+    setSpaceRentalCost(next.spaceRentalCost);
+    setCommissionRate(next.commissionRate);
+    setPrintCost(next.printCost);
+    setPrintQty(next.printQty);
+    setEmployeeCost(next.employeeCost);
+    setEmployeeCount(next.employeeCount);
+    setTransportCost(next.transportCost);
+    setCustomMiscFees(next.miscFees);
+    setCustomRevenueItems(next.revenueItems);
+    setIsAddingMiscFee(false);
+    setIsAddingRevenueItem(false);
+  };
+
+  /** Ends Job entry, by Cancel or a saved Job, and brings back the earlier numbers. */
+  const leaveJobEntry = () => {
+    const before = beforeJobEntry.current;
+    beforeJobEntry.current = null;
+    clearJobEntryBefore();
+    if (before) {
+      applyInputs(before);
+      // Written now rather than on the debounce, so the Job's numbers can't be
+      // what autosave keeps if the tab closes straight away.
+      saveState(before);
+    }
+    onLeaveJobEntry();
+  };
 
   useEffect(() => {
     const flush = () => {
@@ -1008,7 +1055,7 @@ ${miscText}
             <h2 id="job-entry-title" className="job-entry-title">{JOB_ENTRY_BANNER.title}</h2>
             <p>{JOB_ENTRY_BANNER.text}</p>
           </div>
-          <button type="button" className="form-btn-cancel job-entry-cancel" onClick={onLeaveJobEntry}>
+          <button type="button" className="form-btn-cancel job-entry-cancel" onClick={leaveJobEntry}>
             {JOB_ENTRY_BANNER.cancel}
           </button>
         </section>
@@ -1045,7 +1092,8 @@ ${miscText}
         <h1 className={`profit-main-value ${getProfitClass(currentNetProfit)}`}>
           {formatVal(currentNetProfit)}
         </h1>
-        {activeTab === 'retail' && (
+        {/* Break-even is a prediction, so a record of what happened has none. */}
+        {activeTab === 'retail' && !(quotes && jobEntry) && (
           <div className="breakeven-tag">
             🎯 Break-even: {breakEvenCopies} copies sold
           </div>
@@ -1448,7 +1496,7 @@ ${miscText}
             initialDate={localToday}
             save={({ name, date }) => quotes.repository.saveJob({ name, jobDate: date, inputs, figures: result })}
             onSaved={(name) => {
-              onLeaveJobEntry();
+              leaveJobEntry();
               triggerToast(JOB_SAVE_COPY.saved(name));
             }}
           />
