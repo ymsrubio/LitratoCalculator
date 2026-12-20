@@ -1,12 +1,16 @@
-import { useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { BookmarkPlus } from 'lucide-react';
 import type { Quotes } from '../hooks/useQuotes';
 import type { CalculationInputs, CalculationResult } from '../lib/calculate';
 import { MODE_LABELS } from '../lib/quotes';
+import { saveState } from '../lib/persistence';
+import { markSaveResume, takeSaveResume } from '../lib/save-resume';
 import type { IsoDate, Result } from '../lib/repository';
 import { RECORD_NAME_MAX, readSaveForm, saveErrorText, type SaveCopy } from '../lib/save-form';
 
 interface Props {
+  /** Names this sheet, so it can open again after a sign-in it asked for. */
+  sheet: string;
   quotes: Quotes;
   /** Every word the button and sheet show: QUOTE_SAVE_COPY or JOB_SAVE_COPY. */
   copy: SaveCopy;
@@ -27,9 +31,10 @@ interface Props {
  * A Calculator button and its sheet that keep the numbers on screen as a
  * record: a Quote (issue #17) or a Job (issue #28). Signed in, it asks for a
  * name and a date and saves; signed out, it offers sign-in rather than an
- * error. Rendered only when Quotes and Jobs can work.
+ * error, and comes back open once the user is signed in (issue #20).
+ * Rendered only when Quotes and Jobs can work.
  */
-function SaveSheet({ quotes, copy, triggerClassName, inputs, figures, formatMoney, initialName, initialDate, save, onSaved }: Props) {
+function SaveSheet({ sheet, quotes, copy, triggerClassName, inputs, figures, formatMoney, initialName, initialDate, save, onSaved }: Props) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [name, setName] = useState(initialName ?? '');
   const [date, setDate] = useState(() => initialDate?.() ?? '');
@@ -38,6 +43,24 @@ function SaveSheet({ quotes, copy, triggerClassName, inputs, figures, formatMone
   // Until the user picks a date, the starting value is re-read on every open,
   // so a sheet first opened yesterday doesn't still offer yesterday.
   const dateEdited = useRef(false);
+
+  // Back from a sign-in this sheet asked for: open again, so the user goes on
+  // saving the same calculation. Any other answer forgets the request.
+  const access = quotes.access;
+  useEffect(() => {
+    if (access === 'checking') return;
+    const waiting = takeSaveResume();
+    const dialog = dialogRef.current;
+    if (waiting === sheet && access === 'signed-in' && dialog && !dialog.open) dialog.showModal();
+  }, [access, sheet]);
+
+  const signIn = () => {
+    // Signing in leaves the page. The numbers are written now rather than
+    // left to the autosave debounce, and the sheet is noted so it reopens.
+    saveState(inputs);
+    markSaveResume(sheet);
+    quotes.signIn();
+  };
 
   const open = () => {
     setProblem(null);
@@ -137,7 +160,7 @@ function SaveSheet({ quotes, copy, triggerClassName, inputs, figures, formatMone
             <p className="quote-sheet-text">{copy.signInText}</p>
             <div className="form-actions-row">
               <button type="button" className="form-btn-cancel" onClick={close}>Not now</button>
-              <button type="button" className="form-btn-save" onClick={quotes.signIn}>Sign in with Google</button>
+              <button type="button" className="form-btn-save" onClick={signIn}>Sign in with Google</button>
             </div>
           </div>
         )}
