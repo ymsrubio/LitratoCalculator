@@ -1,6 +1,19 @@
+import { useState } from 'react';
 import { ClipboardPlus, NotebookText } from 'lucide-react';
 import type { Quotes } from '../hooks/useQuotes';
+import { busyText, type CalculatorTask } from '../lib/quotes';
+import type { Quote } from '../lib/repository';
+import ConfirmSheet from './ConfirmSheet';
 import UpcomingQuotes from './UpcomingQuotes';
+
+interface LedgerProps {
+  quotes: Quotes | null;
+  /** What the Calculator is already busy with, if anything. */
+  task: CalculatorTask | null;
+  onLogJob: () => void;
+  onOpenQuote: (quote: Quote) => void;
+  onGoToCalculator: () => void;
+}
 
 /**
  * The Ledger (CONTEXT.md § Ledger): the chronological history of a user's
@@ -9,16 +22,22 @@ import UpcomingQuotes from './UpcomingQuotes';
  *
  * Signed in, the Upcoming section lists the Account's Quotes (issue #17).
  * "Log a Job" opens the Calculator in Job-entry state (issue #28); signed out,
- * its Save Job offers sign-in. When Quotes and Jobs can't work here (`quotes`
- * is null), the screen is exactly as it was before accounts.
+ * its Save Job offers sign-in. Tapping a Quote opens it in the Calculator to
+ * change it, and its bin deletes it after asking (issue #27). While the
+ * Calculator already holds a Job or a Quote, opening a Quote or logging a Job
+ * explains that instead of replacing it. When Quotes and Jobs can't work here
+ * (`quotes` is null), the screen is exactly as it was before accounts.
  */
-function Ledger({ quotes, onLogJob }: { quotes: Quotes | null; onLogJob: () => void }) {
+function Ledger({ quotes, task, onLogJob, onOpenQuote, onGoToCalculator }: LedgerProps) {
+  const [showBusy, setShowBusy] = useState(false);
+  const logJob = () => (task?.kind === 'quote' ? setShowBusy(true) : onLogJob());
+
   return (
     <section className="placeholder-screen">
       <h1 className="placeholder-title">Ledger</h1>
       {quotes && (
         <div className="log-job">
-          <button type="button" className="action-btn btn-success log-job-btn" onClick={onLogJob}>
+          <button type="button" className="action-btn btn-success log-job-btn" onClick={logJob}>
             <ClipboardPlus size={18} />
             <span>Log a Job</span>
           </button>
@@ -28,7 +47,30 @@ function Ledger({ quotes, onLogJob }: { quotes: Quotes | null; onLogJob: () => v
           </p>
         </div>
       )}
-      {quotes?.access === 'signed-in' && <UpcomingQuotes repository={quotes.repository} />}
+      {quotes?.access === 'signed-in' && (
+        <UpcomingQuotes
+          repository={quotes.repository}
+          onOpen={onOpenQuote}
+          blocked={task !== null}
+          onBlocked={() => setShowBusy(true)}
+        />
+      )}
+      {task && (
+        <ConfirmSheet
+          open={showBusy}
+          className="busy-sheet"
+          title="Finish what's in the Calculator first"
+          cancelLabel="Not now"
+          confirmLabel="Go to Calculator"
+          onCancel={() => setShowBusy(false)}
+          onConfirm={() => {
+            setShowBusy(false);
+            onGoToCalculator();
+          }}
+        >
+          <p className="quote-sheet-text">{busyText(task)}</p>
+        </ConfirmSheet>
+      )}
       <div className="placeholder-art" aria-hidden="true">
         <NotebookText size={36} />
       </div>

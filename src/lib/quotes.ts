@@ -70,3 +70,58 @@ export function formatEventDate(date: IsoDate): string {
     year: 'numeric',
   });
 }
+
+/** The save sheet while a Quote opened from Upcoming is in the Calculator (issue #27). */
+export const QUOTE_EDIT_COPY: SaveCopy = {
+  ...QUOTE_SAVE_COPY,
+  trigger: 'Save changes',
+  title: 'Save changes to this Quote',
+  submit: 'Save changes',
+  signInTitle: 'Sign in to save your changes',
+  signInText:
+    'Your changes stay on this phone while you sign in. Afterwards, tap Save changes again.',
+  saved: (name) => `Updated Quote: ${name}`,
+};
+
+/** The words above the Calculator while it holds a Quote opened from Upcoming. */
+export function quoteEditBanner(name: string, eventDate: IsoDate) {
+  return {
+    title: 'Changing a Quote',
+    text: `“${name}”, for ${formatEventDate(eventDate)}. Change the numbers, then tap Save changes. Cancel puts back the numbers you had before.`,
+    cancel: 'Cancel',
+  };
+}
+
+/** The question before a Quote is deleted. Plain words, and it says it can't be undone. */
+export function deleteQuestion(name: string) {
+  return {
+    title: 'Delete this Quote?',
+    text: `“${name}” will be removed from Upcoming on every phone. This can't be undone.`,
+    keep: 'Keep it',
+    confirm: 'Delete Quote',
+  };
+}
+
+/** What to tell the user when a delete fails. Every message says nothing was deleted. */
+export function deleteErrorText(error: RepositoryError): string {
+  switch (error.kind) {
+    case 'signed-out':
+      return 'Your sign-in has run out, so the Quote was not deleted. Sign in again on the Account tab, then try again.';
+    case 'unreachable':
+      return "Couldn't reach the server, so the Quote was not deleted. Check your connection and try again.";
+    case 'not-found':
+      return 'This Quote was already deleted, perhaps on another phone.';
+    default:
+      return 'Something went wrong and the Quote was not deleted. Please try again.';
+  }
+}
+
+/** Something already in the Calculator that opening a Quote would replace. */
+export type CalculatorTask = { kind: 'job' } | { kind: 'quote'; name: string };
+
+/** Why a Quote can't be opened or deleted yet, and what to do instead. */
+export function busyText(task: CalculatorTask): string {
+  return task.kind === 'job'
+    ? "You're logging a Job in the Calculator. Save it or cancel it there first, then come back to this Quote."
+    : `You're changing the Quote “${task.name}” in the Calculator. Save or cancel those changes there first.`;
+}

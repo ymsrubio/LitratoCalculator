@@ -14,6 +14,8 @@ interface Props {
   inputs: CalculationInputs;
   figures: CalculationResult;
   formatMoney: (value: number) => string;
+  /** The name field's starting value, e.g. the Quote being changed; blank when omitted. */
+  initialName?: string;
   /** The date field's starting value; blank when omitted. */
   initialDate?: () => string;
   /** Saves through the repository; resolves to the saved record's name. */
@@ -27,9 +29,9 @@ interface Props {
  * name and a date and saves; signed out, it offers sign-in rather than an
  * error. Rendered only when Quotes and Jobs can work.
  */
-function SaveSheet({ quotes, copy, triggerClassName, inputs, figures, formatMoney, initialDate, save, onSaved }: Props) {
+function SaveSheet({ quotes, copy, triggerClassName, inputs, figures, formatMoney, initialName, initialDate, save, onSaved }: Props) {
   const dialogRef = useRef<HTMLDialogElement>(null);
-  const [name, setName] = useState('');
+  const [name, setName] = useState(initialName ?? '');
   const [date, setDate] = useState(() => initialDate?.() ?? '');
   const [problem, setProblem] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -65,7 +67,7 @@ function SaveSheet({ quotes, copy, triggerClassName, inputs, figures, formatMone
       return;
     }
     dialogRef.current?.close();
-    setName('');
+    setName(initialName ?? '');
     setDate(initialDate?.() ?? '');
     dateEdited.current = false;
     onSaved(result.value.name);
