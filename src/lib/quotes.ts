@@ -110,18 +110,27 @@ export function deleteErrorText(error: RepositoryError): string {
     case 'unreachable':
       return "Couldn't reach the server, so the Quote was not deleted. Check your connection and try again.";
     case 'not-found':
-      return 'This Quote was already deleted, perhaps on another phone.';
+      // RLS makes a Quote frozen by its Job (#29) look the same as a missing one.
+      return 'This Quote was already deleted or logged as a Job on another phone.';
     default:
       return 'Something went wrong and the Quote was not deleted. Please try again.';
   }
 }
 
 /** Something already in the Calculator that opening a Quote would replace. */
-export type CalculatorTask = { kind: 'job' } | { kind: 'quote'; name: string };
+export type CalculatorTask =
+  | { kind: 'job' }
+  | { kind: 'quote'; name: string }
+  | { kind: 'job-edit'; name: string };
 
-/** Why a Quote can't be opened or deleted yet, and what to do instead. */
+/** Why a Quote or Job can't be opened yet, and what to do instead. */
 export function busyText(task: CalculatorTask): string {
-  return task.kind === 'job'
-    ? "You're logging a Job in the Calculator. Save it or cancel it there first, then come back to this Quote."
-    : `You're changing the Quote “${task.name}” in the Calculator. Save or cancel those changes there first.`;
+  switch (task.kind) {
+    case 'job':
+      return "You're logging a Job in the Calculator. Save it or cancel it there first, then come back.";
+    case 'quote':
+      return `You're changing the Quote “${task.name}” in the Calculator. Save or cancel those changes there first.`;
+    case 'job-edit':
+      return `You're changing the Job “${task.name}” in the Calculator. Save or cancel those changes there first.`;
+  }
 }

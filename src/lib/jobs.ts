@@ -6,7 +6,7 @@
  */
 
 import { formatEventDate } from './quotes';
-import { toIsoDate, type IsoDate } from './repository';
+import { toIsoDate, type IsoDate, type RepositoryError } from './repository';
 import type { SaveCopy } from './save-form';
 
 export const JOB_SAVE_COPY: SaveCopy = {
@@ -52,4 +52,54 @@ export function localToday(now: Date = new Date()): IsoDate {
   const pad = (n: number) => String(n).padStart(2, '0');
   const value = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
   return toIsoDate(value) as IsoDate;
+}
+
+/** The save sheet while correcting a Job opened from the Ledger (issue #19). */
+export const JOB_EDIT_COPY: SaveCopy = {
+  ...JOB_SAVE_COPY,
+  trigger: 'Save changes',
+  title: 'Save changes to this Job',
+  submit: 'Save changes',
+  signInTitle: 'Sign in to save your changes',
+  signInText:
+    'Your changes stay on this phone while you sign in, and you come straight back here to save them.',
+  saved: (name) => `Updated Job: ${name}`,
+};
+
+/** The words above the Calculator while it holds a Job opened from the Ledger. */
+export function jobEditBanner(name: string, jobDate: IsoDate) {
+  return {
+    title: 'Changing a Job',
+    text: `“${name}”, from ${formatEventDate(jobDate)}. Fix what was entered wrong, then tap Save changes. Cancel puts back the numbers you had before.`,
+    cancel: 'Cancel',
+  };
+}
+
+/**
+ * The question before a Job is deleted. Plain words, it says it can't be
+ * undone, and a Job from a Quote says its Quote goes back to Upcoming.
+ */
+export function jobDeleteQuestion(name: string, fromQuote: boolean) {
+  return {
+    title: 'Delete this Job?',
+    text: fromQuote
+      ? `“${name}” will be removed from the Ledger on every phone, and its month's profit will change. The Quote it came from goes back to Upcoming, as it was saved, so you can log it again. This can't be undone.`
+      : `“${name}” will be removed from the Ledger on every phone, and its month's profit will change. This can't be undone.`,
+    keep: 'Keep it',
+    confirm: 'Delete Job',
+  };
+}
+
+/** What to tell the user when deleting a Job fails. Every message says nothing was deleted, except when it was already gone. */
+export function jobDeleteErrorText(error: RepositoryError): string {
+  switch (error.kind) {
+    case 'signed-out':
+      return 'Your sign-in has run out, so the Job was not deleted. Sign in again on the Account tab, then try again.';
+    case 'unreachable':
+      return "Couldn't reach the server, so the Job was not deleted. Check your connection and try again.";
+    case 'not-found':
+      return 'This Job was already deleted, perhaps on another phone.';
+    default:
+      return 'Something went wrong and the Job was not deleted. Please try again.';
+  }
 }

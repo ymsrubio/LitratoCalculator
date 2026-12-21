@@ -97,10 +97,13 @@ describe('Quote editing copy', () => {
       expect(deleteErrorText(error)).not.toMatch(/\d{3}/);
     }
     expect(deleteErrorText({ kind: 'not-found' })).toMatch(/already deleted/);
+    // A Quote logged as a Job on another phone looks missing too (RLS), and isn't deleted.
+    expect(deleteErrorText({ kind: 'not-found' })).toMatch(/deleted or logged as a Job on another phone/);
   });
 
   it('explains what is in the way of opening a Quote', () => {
     expect(busyText({ kind: 'job' })).toMatch(/logging a Job/);
     expect(busyText({ kind: 'quote', name: 'Reyes debut' })).toMatch(/Reyes debut/);
+    expect(busyText({ kind: 'job-edit', name: 'Cruz wedding' })).toMatch(/changing the Job “Cruz wedding”/);
   });
 });

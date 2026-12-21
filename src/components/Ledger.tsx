@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { ClipboardPlus, NotebookText } from 'lucide-react';
 import type { Quotes } from '../hooks/useQuotes';
 import { busyText, type CalculatorTask } from '../lib/quotes';
-import type { Quote } from '../lib/repository';
+import type { Job, Quote } from '../lib/repository';
 import ConfirmSheet from './ConfirmSheet';
 import LedgerJobs from './LedgerJobs';
 import UpcomingQuotes from './UpcomingQuotes';
@@ -15,6 +15,8 @@ interface LedgerProps {
   onOpenQuote: (quote: Quote) => void;
   /** Starts logging a Job from a Quote in Upcoming (issue #29). */
   onLogJobFromQuote: (quote: Quote) => void;
+  /** Opens a logged Job in the Calculator to correct it (issue #19). */
+  onOpenJob: (job: Job) => void;
   onGoToCalculator: () => void;
 }
 
@@ -31,12 +33,16 @@ interface LedgerProps {
  * its Save Job offers sign-in. Tapping a Quote opens it in the Calculator to
  * change it, and its bin deletes it after asking (issue #27). While the
  * Calculator already holds a Job or a Quote, opening a Quote or logging a Job
- * explains that instead of replacing it. When Quotes and Jobs can't work here
+ * explains that instead of replacing it. A Job's breakdown offers to change it
+ * in the Calculator or delete it (issue #19), under the same rule; deleting a
+ * Job from a Quote brings that Quote back to Upcoming. When Quotes and Jobs can't work here
  * (`quotes` is null), the screen is exactly as it was before accounts.
  */
-function Ledger({ quotes, task, onLogJob, onOpenQuote, onLogJobFromQuote, onGoToCalculator }: LedgerProps) {
+function Ledger({ quotes, task, onLogJob, onOpenQuote, onLogJobFromQuote, onOpenJob, onGoToCalculator }: LedgerProps) {
   const [showBusy, setShowBusy] = useState(false);
-  const logJob = () => (task?.kind === 'quote' ? setShowBusy(true) : onLogJob());
+  // Upcoming reloads after a Job is deleted, so the Quote it came from is back.
+  const [upcomingLoad, setUpcomingLoad] = useState(0);
+  const logJob = () => (task && task.kind !== 'job' ? setShowBusy(true) : onLogJob());
 
   return (
     <section className="placeholder-screen">
@@ -55,6 +61,7 @@ function Ledger({ quotes, task, onLogJob, onOpenQuote, onLogJobFromQuote, onGoTo
       )}
       {quotes?.access === 'signed-in' && (
         <UpcomingQuotes
+          key={upcomingLoad}
           repository={quotes.repository}
           onOpen={onOpenQuote}
           onLogJob={onLogJobFromQuote}
@@ -79,7 +86,13 @@ function Ledger({ quotes, task, onLogJob, onOpenQuote, onLogJobFromQuote, onGoTo
         </ConfirmSheet>
       )}
       {quotes?.access === 'signed-in' ? (
-        <LedgerJobs repository={quotes.repository} />
+        <LedgerJobs
+          repository={quotes.repository}
+          onOpenJob={onOpenJob}
+          blocked={task !== null}
+          onBlocked={() => setShowBusy(true)}
+          onJobDeleted={() => setUpcomingLoad((n) => n + 1)}
+        />
       ) : (
         <>
           <div className="placeholder-art" aria-hidden="true">

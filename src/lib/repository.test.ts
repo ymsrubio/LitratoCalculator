@@ -559,3 +559,44 @@ describe('listUpcomingQuotes', () => {
     expect(await second.repo.listUpcomingQuotes()).toEqual({ ok: false, error: { kind: 'rejected', status: 500 } });
   });
 });
+
+describe('updateJob and deleteJob', () => {
+  const ID = '0b0e0f7e-0000-4000-8000-0000000000j1';
+
+  it('patches that one Job by id with its content columns, and never the Quote link or a user id', async () => {
+    const { repo, calls } = setup(() => json([jobRow({ id: ID, name: 'Reyes debut', quote_id: 'q-7' })]));
+    const result = await repo.updateJob(ID, { ...jobDraft, jobDate: toIsoDate('2026-11-30')! });
+    expect(result.ok && [result.value.id, result.value.quoteId]).toEqual([ID, 'q-7']);
+    expect(calls[0].url).toBe(`${URL_BASE}/jobs?id=eq.${ID}`);
+    expect(calls[0].init.method).toBe('PATCH');
+    const body = JSON.parse(calls[0].init.body as string);
+    expect(body).toMatchObject({ name: 'Reyes debut', job_date: '2026-11-30', mode: inputs.mode, net_profit: figures.netProfit });
+    expect(Object.keys(body).sort()).toEqual(
+      ['break_even_copies', 'breakdown', 'gross_revenue', 'inputs', 'job_date', 'mode', 'name', 'net_profit', 'profit_margin', 'total_expenses'],
+    );
+  });
+
+  it('never sends a Quote link even if one is passed in', async () => {
+    const { repo, calls } = setup(() => json([jobRow({ id: ID })]));
+    await repo.updateJob(ID, { ...jobDraft, quoteId: 'q-other' } as JobDraft);
+    expect(JSON.parse(calls[0].init.body as string)).not.toHaveProperty('quote_id');
+  });
+
+  it('is not-found, and never a new Job, when no row comes back', async () => {
+    expect(await setup(() => json([])).repo.updateJob(ID, jobDraft)).toEqual({ ok: false, error: { kind: 'not-found' } });
+  });
+
+  it('deletes that one Job by id and asks only for its id back', async () => {
+    const { repo, calls } = setup(() => json([{ id: ID }]));
+    expect(await repo.deleteJob(ID)).toEqual({ ok: true, value: { id: ID } });
+    expect(calls[0].url).toBe(`${URL_BASE}/jobs?id=eq.${ID}&select=id`);
+    expect(calls[0].init.method).toBe('DELETE');
+    expect(await setup(() => json([])).repo.deleteJob(ID)).toEqual({ ok: false, error: { kind: 'not-found' } });
+  });
+
+  it('sends nothing when signed out', async () => {
+    const { repo, calls } = setup(() => json([]), null);
+    expect(await repo.deleteJob(ID)).toEqual({ ok: false, error: { kind: 'signed-out' } });
+    expect(calls).toHaveLength(0);
+  });
+});

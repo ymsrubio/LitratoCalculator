@@ -1094,7 +1094,7 @@ const JOURNEYS = {
     await toJobs();
     await page.waitUntil(`!!document.querySelector('.ledger-empty')`, { label: 'empty state' });
     const empty = await jobsText();
-    j.check(/No Jobs yet/.test(empty) && /Log a Job/.test(empty) && !/couldn't|wrong|connection/i.test(empty), 'no Jobs: explains what will appear and how to log one', empty);
+    j.check(/No Jobs or Business Costs yet/.test(empty) && /Log a Job/.test(empty) && /Add a Business Cost/.test(empty) && !/couldn't|wrong|connection/i.test(empty), 'nothing yet: explains how to log a Job and add a Business Cost', empty);
     await j.shot('ledger-empty');
 
     // 4. Jobs in two months, mixed Modes, one a loss.
@@ -1126,7 +1126,7 @@ const JOURNEYS = {
     const row = (name) => page.eval(`(() => { const li = [...document.querySelectorAll('.ledger-job')].find((e) => e.querySelector('.ledger-job-name').textContent.trim() === ${JSON.stringify(name)}); return { text: li.innerText, loss: li.classList.contains('is-loss-row'), profitClass: li.querySelector('.ledger-job-profit').className, color: getComputedStyle(li.querySelector('.ledger-job-profit')).color }; })()`);
     const loss = await row('Mall weekend');
     const win = await row('Santos wedding');
-    j.check(/Sun, Dec 6/.test(loss.text) && /Retail Booth/.test(loss.text) && /₱-1,250/.test(loss.text), 'a row shows name, date, Mode and net profit', loss.text);
+    j.check(/Sun, Dec 6/.test(loss.text) && /Retail Booth/.test(loss.text) && /−₱1,250/.test(loss.text), 'a row shows name, date, Mode and net profit', loss.text);
     j.check(loss.loss && /is-loss/.test(loss.profitClass) && /Loss/.test(loss.text), 'a loss row is marked as a loss, in words and style', loss);
     j.check(!win.loss && /is-profit/.test(win.profitClass) && loss.color !== win.color, 'a loss looks different from a profit (--loss vs --profit)', [loss.color, win.color]);
     await j.shot('ledger-months');
@@ -1137,7 +1137,7 @@ const JOURNEYS = {
     const details = await page.eval(`document.querySelector('dialog.job-details-sheet[open]').innerText`);
     for (const [label, re] of [
       ['name and Mode', /Mall weekend[\s\S]*Retail Booth/],
-      ['net profit', /Net profit\s*₱-1,250/],
+      ['net profit', /Net profit\s*−₱1,250/],
       ['photo sales with copies and price', /Photo sales\s*60 copies × ₱150\s*₱9,000/],
       ['space rental', /Space rental\s*₱3,500/],
       ['staff with headcount and pay', /Staff\s*2 people × ₱500\s*₱1,000/],
@@ -1162,7 +1162,7 @@ const JOURNEYS = {
       await nav('Ledger');
       await page.waitUntil(`/needs an internet connection/.test(document.querySelector('.ledger-jobs [role=alert]')?.textContent ?? '')`, { label: 'offline message' });
       const offline = await jobsText();
-      j.check(!/No Jobs yet/.test(offline) && !/Santos wedding/.test(offline), 'offline: says it needs a connection, with no empty-looking list', offline);
+      j.check(!/No Jobs or Business Costs yet/.test(offline) && !/Santos wedding/.test(offline), 'offline: says it needs a connection, with no empty-looking list', offline);
       await j.shot('ledger-offline');
     } finally {
       await page.send('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
@@ -1279,7 +1279,7 @@ const JOURNEYS = {
     await sheetOpen(false);
     listed = await months();
     j.eq(listed.map((m) => m.name), ['December 2026', 'November 2026', 'October 2026'], 'a month with only a Business Cost appears');
-    j.check(listed[2].total === 'Profit ₱-899' && listed[2].loss, 'October, with no Jobs, shows a loss of ₱899', listed[2]);
+    j.check(listed[2].total === 'Profit −₱899' && listed[2].loss, 'October, with no Jobs, shows a loss of ₱899', listed[2]);
 
     // 7. Change one: the sheet starts from it, and the total follows.
     await openCost('Printer repair');
@@ -1481,6 +1481,232 @@ const JOURNEYS = {
     j.eq(await upcomingNames(), ['Cruz wedding'], 'that Quote leaves Upcoming');
   },
 
+  async 'edit-jobs'(j) {
+    const { page } = j;
+    const nav = (label) => page.click(el(`byText('nav.bottom-nav .bottom-nav-item', ${JSON.stringify(label)})`), `nav ${label}`);
+    const sheetText = () => page.eval(`document.querySelector('dialog[open]')?.innerText ?? ''`);
+    const sheetOpen = (cls = 'quote-sheet') => page.waitUntil(`!!document.querySelector('dialog.${cls}[open]')`, { label: `${cls} open` });
+    const sheetClosed = () => page.waitUntil(`!document.querySelector('dialog[open]')`, { label: 'every sheet closed' });
+    const sheetButton = (text) => el(`byText('dialog[open] button', ${JSON.stringify(text)})`);
+    const bannerShown = () => page.eval(el(`visible(document.querySelector('.quote-edit-banner'))`));
+    const bannerText = () => page.eval(`document.querySelector('.quote-edit-banner')?.innerText ?? ''`);
+    const actionLabels = () => page.eval(el(`[...document.querySelectorAll('.actions-bar > button')].filter(visible).map((b) => b.textContent.trim())`));
+    const months = () => page.eval(`[...document.querySelectorAll('.ledger-month')].map((m) => ({
+      name: m.querySelector('.ledger-month-name').textContent.trim(),
+      total: m.querySelector('.ledger-month-total').textContent.replace(/\\s+/g, ' ').trim(),
+      jobs: [...m.querySelectorAll('.ledger-job-name')].map((e) => e.textContent.trim()),
+    }))`);
+    const toLedger = async () => {
+      await nav('Ledger');
+      await page.waitUntil(`document.querySelector('.ledger-jobs')?.getAttribute('aria-busy') === 'false'`, { label: 'Ledger loaded' });
+    };
+    const openJob = async (name) => {
+      await page.click(el(`[...document.querySelectorAll('.ledger-job-open')].find((b) => b.querySelector('.ledger-job-name').textContent.trim() === ${JSON.stringify(name)})`), `open ${name}`);
+      await sheetOpen('job-details-sheet');
+    };
+    const upcomingNames = () => page.eval(`[...document.querySelectorAll('.upcoming-item-name')].map((e) => e.textContent.trim())`);
+    const typeDate = async (mmddyyyy) => {
+      await page.eval(`document.querySelector('dialog.quote-sheet input[type=date]').focus()`);
+      for (const ch of mmddyyyy) {
+        await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: ch, text: ch, unmodifiedText: ch });
+        await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: ch });
+      }
+    };
+
+    // 1. Sign-in unset: no way to change or delete a Job anywhere.
+    await openApp(page, await serverUrl('dev-auth-unconfigured'));
+    await nav('Ledger');
+    j.check(await page.eval(`!document.querySelector('.job-details-change, .job-details-delete, .job-delete-sheet, .save-job-changes-btn, .job-edit-cancel')`), 'unconfigured: no Job changing or deleting anywhere');
+
+    // 2. Signed in: a Job from a Quote and two on their own, and an unsaved calculation on screen.
+    const fake = await fakeNeon();
+    const inputs = {
+      mode: 'retail', rentalPrice: 15000, sellingPricePerPrint: 180, printsSoldQty: 200, spaceRentalCost: 4000,
+      commissionRate: 20, printCost: 12, printQty: 100, employeeCost: 500, employeeCount: 2, transportCost: 1000,
+      miscFees: [
+        { id: 'm1', name: 'Food / Crew Meals', type: 'unit', amount: 0, unitCount: 2, unitPrice: 150 },
+        { id: 'm2', name: 'Lights rental', type: 'flat', amount: 800, unitCount: 0, unitPrice: 0 },
+      ],
+      revenueItems: [{ id: 'r1', name: 'Magnet Add-ons', type: 'unit', amount: 0, unitCount: 10, unitPrice: 50 }],
+    };
+    const pkg = { ...inputs, mode: 'package', rentalPrice: 20000 };
+    const record = (dateColumn) => (id, name, date, recordInputs, net, extra = {}) => ({
+      id, user_id: 'verify-user', name, [dateColumn]: date, mode: recordInputs.mode, inputs: recordInputs,
+      gross_revenue: net + 1000, total_expenses: 1000, net_profit: net, profit_margin: 50, break_even_copies: null, breakdown: {},
+      created_at: '2026-12-01T00:00:00.000Z', ...extra,
+    });
+    fake.state.quotes = [record('event_date')('q-cruz', 'Cruz wedding', '2026-12-12', inputs, 21600)];
+    fake.state.jobs = [
+      record('job_date')('j-cruz', 'Cruz wedding', '2026-12-12', inputs, 27000, { quote_id: 'q-cruz' }),
+      record('job_date')('j-mall', 'Mall weekend', '2026-12-08', pkg, 11800, { quote_id: null }),
+      record('job_date')('j-nov', 'Santos reunion', '2026-11-20', pkg, 5000, { quote_id: null }),
+    ];
+    fake.state.business_costs = [];
+    const quoteBefore = JSON.stringify(fake.state.quotes[0]);
+    const requestsBefore = fake.state.requests.length;
+    const jobWrites = (method) => fake.state.requests.slice(requestsBefore).filter((r) => r.method === method && r.path === '/db/rest/v1/jobs');
+    await openApp(page, await serverUrl('dev-quotes-signed-in'));
+    await page.click(el(`byText('.stepper-btn', '+ 1k')`), '+ 1k');
+    await page.click(el(`byText('.stepper-btn', '+ 1k')`), '+ 1k');
+    const before = await readouts(page);
+    await toLedger();
+    let listed = await months();
+    j.eq(listed.map((m) => [m.name, m.total]), [['December 2026', 'Profit ₱38,800'], ['November 2026', 'Profit ₱5,000']], 'the Ledger starts with two months');
+    j.eq(await upcomingNames(), [], 'the Quote behind a Job is not in Upcoming');
+    const varianceOf = (name) => page.eval(`[...document.querySelectorAll('.ledger-job')].find((r) => r.querySelector('.ledger-job-name').textContent.trim() === ${JSON.stringify(name)})?.querySelector('.ledger-job-variance')?.textContent.trim() ?? null`);
+    j.eq(await varianceOf('Cruz wedding'), '₱5,400 better than quoted', 'the Job from a Quote shows its variance before the edit');
+
+    // 3. The breakdown offers Change and Delete; Change opens the Job in its own Mode, every input back.
+    await openJob('Cruz wedding');
+    const details = await page.eval(el(`(() => { const d = document.querySelector('dialog[open]'); return { change: visible(d.querySelector('.job-details-change')), del: visible(d.querySelector('.job-details-delete')), text: d.innerText }; })()`));
+    j.check(details.change && details.del && /Change this Job/.test(details.text) && /Delete Job/.test(details.text), 'the breakdown offers Change this Job and Delete Job', details);
+    await j.shot('breakdown-with-actions');
+    await page.click(sheetButton('Change this Job'), 'Change this Job');
+    await page.waitUntil(el(`visible(document.querySelector('.quote-edit-banner'))`), { label: 'Changing a Job banner' });
+    const opened = await readouts(page);
+    j.eq([opened.mode, opened.revenue, opened.expenses, opened.net], ['🏪 Retail Booth', 36500, 9500, 27000], 'the Job opens in its Mode with every input restored');
+    j.check(await page.eval(el(`!!card('Lights rental')`)), 'the Job’s custom Misc Fee row is restored');
+    j.check(/Changing a Job/.test(await bannerText()) && /Cruz wedding/.test(await bannerText()), 'the banner says a Job is being changed, by name', await bannerText());
+    j.eq((await actionLabels())[0], 'Save changes', 'Save changes takes the place of Save as Quote');
+    j.check(/^⭐ NET PROFIT ⭐$/.test(await page.eval(`document.querySelector('.profit-main-label').textContent.trim()`)) && !(await page.eval(`!!document.querySelector('.breakeven-tag')`)), 'a Job shows NET PROFIT and no break-even, as when it was logged');
+    await j.shot('job-opened');
+
+    // 4. Correct it, move it to November, and save it over the same Job.
+    await page.click(el(`byText('.stepper-btn', '+ 500')`), '+ 500 space rental');
+    j.eq((await readouts(page)).net, 26500, 'the correction shows in the profit');
+    await page.click(el(`document.querySelector('.save-job-changes-btn')`), 'Save changes');
+    await sheetOpen();
+    j.eq(await page.eval(`[document.querySelector('dialog[open] input[name=record-name]').value, document.querySelector('dialog[open] input[type=date]').value]`), ['Cruz wedding', '2026-12-12'], 'the sheet starts with the Job’s name and date');
+    await typeDate('11302026');
+    fake.state.failNextWrite = true;
+    await page.click(sheetButton('Save changes'), 'Save changes (server fails)');
+    await page.waitUntil(`/not saved/.test(document.querySelector('dialog[open] [role=alert]')?.textContent ?? '')`, { label: 'update failure message' });
+    j.check(await bannerShown(), 'a failed save keeps the Job open, with the sheet');
+    await page.click(sheetButton('Save changes'), 'Save changes');
+    await waitToast(page, 'Updated Job: Cruz wedding');
+    const patch = jobWrites('PATCH').at(-1);
+    j.eq(patch?.search, '?id=eq.j-cruz', 'the save updates that Job by id');
+    j.eq(patch?.headers.authorization, `Bearer ${FAKE_JWT}`, 'the update carries the Neon Auth JWT');
+    const sent = JSON.parse(patch.body);
+    j.check(!('quote_id' in sent) && !('user_id' in sent) && !('id' in sent), 'the update never sends the Quote link, a user id or an id', Object.keys(sent));
+    j.eq(jobWrites('POST').length, 0, 'no new Job was logged');
+    const stored = fake.state.jobs.find((x) => x.id === 'j-cruz');
+    j.eq([fake.state.jobs.length, stored.job_date, stored.net_profit, stored.inputs.spaceRentalCost, stored.quote_id], [3, '2026-11-30', 26500, 4500, 'q-cruz'], 'the Job holds the new date, figures and inputs, and keeps its Quote');
+    j.eq(JSON.stringify(fake.state.quotes[0]), quoteBefore, 'the Quote it came from is unchanged');
+
+    // 5. Saving puts back the calculation that was on screen.
+    await sheetClosed();
+    j.check(!(await bannerShown()), 'saving ends editing');
+    j.eq((await readouts(page)).net, before.net, 'the earlier unsaved calculation is back on screen');
+    j.eq((await actionLabels())[0], 'Save as Quote', 'Save as Quote is back');
+
+    // 6. The Ledger and both months follow at once.
+    await toLedger();
+    listed = await months();
+    j.eq(listed.map((m) => [m.name, m.total, m.jobs]), [
+      ['December 2026', 'Profit ₱11,800', ['Mall weekend']],
+      ['November 2026', 'Profit ₱31,500', ['Cruz wedding', 'Santos reunion']],
+    ], 'the Job moved to November, and both months re-total');
+    j.eq(await varianceOf('Cruz wedding'), '₱4,900 better than quoted', "the edit moves the Job's variance, against the same stored Quote");
+    j.eq(await varianceOf('Mall weekend'), null, 'a Job with no Quote still shows no variance');
+    await j.shot('ledger-after-edit');
+
+    // 7. Cancel puts the earlier numbers back and saves nothing.
+    const patches = jobWrites('PATCH').length;
+    await openJob('Mall weekend');
+    await page.click(sheetButton('Change this Job'), 'Change this Job');
+    await page.waitUntil(el(`visible(document.querySelector('.quote-edit-banner'))`), { label: 'Changing a Job banner' });
+    j.eq([(await readouts(page)).mode, (await readouts(page)).revenue], ['💼 Package Rental', 20000], 'a Package Job opens in Package Rental');
+    await page.click(el(`byText('.stepper-btn', '+ 1k')`), '+ 1k');
+    await page.click(el(`document.querySelector('.job-edit-cancel')`), 'Cancel');
+    await page.waitUntil(el(`!visible(document.querySelector('.quote-edit-banner'))`), { label: 'banner gone' });
+    j.eq((await readouts(page)).net, before.net, 'Cancel puts the earlier calculation back');
+    j.eq(jobWrites('PATCH').length, patches, 'Cancel saves nothing');
+
+    // 8. A reload keeps the same Job open; meanwhile nothing else can replace it.
+    await toLedger();
+    await openJob('Mall weekend');
+    await page.click(sheetButton('Change this Job'), 'Change this Job');
+    await page.waitUntil(el(`visible(document.querySelector('.quote-edit-banner'))`), { label: 'Changing a Job banner' });
+    await page.click(el(`byText('.stepper-btn', '+ 1k')`), '+ 1k');
+    await sleep(600);
+    await page.reload();
+    await page.waitUntil(el(`visible(document.querySelector('.quote-edit-banner'))`), { label: 'banner after reload' });
+    j.check(/Mall weekend/.test(await bannerText()), 'after a reload, the same Job is still being changed');
+    j.eq((await readouts(page)).revenue, 21000, 'after a reload, the change is still on screen');
+    await page.waitUntil(`!document.querySelector('.save-job-changes-btn')?.disabled`, { label: 'signed in again' });
+    await toLedger();
+    await openJob('Santos reunion');
+    await page.click(sheetButton('Change this Job'), 'Change another Job');
+    await sheetOpen('busy-sheet');
+    j.check(/changing the Job “Mall weekend”/.test(await sheetText()), 'changing another Job explains what is in the way', await sheetText());
+    await page.click(sheetButton('Not now'), 'Not now');
+    await sheetClosed();
+    await page.click(el(`byText('.log-job-btn', 'Log a Job')`), 'Log a Job while changing a Job');
+    await sheetOpen('busy-sheet');
+    await page.click(sheetButton('Go to Calculator'), 'Go to Calculator');
+    await page.waitUntil(el(`visible(document.querySelector('.quote-edit-banner'))`), { label: 'back on the Job' });
+    j.check(await page.eval(el(`!visible(document.querySelector('.job-entry-banner'))`)), 'Job entry did not start over the Job being changed');
+    await page.click(el(`document.querySelector('.job-edit-cancel')`), 'Cancel');
+    await page.waitUntil(el(`!visible(document.querySelector('.quote-edit-banner'))`), { label: 'banner gone' });
+    j.eq((await readouts(page)).net, before.net, 'Cancel after a reload still puts the earlier calculation back');
+
+    // 9. Delete asks first, in plain words; Keep it keeps it; a failure deletes nothing.
+    await toLedger();
+    await openJob('Mall weekend');
+    await page.click(sheetButton('Delete Job'), 'Delete Job');
+    await sheetOpen('job-delete-sheet');
+    const plain = await sheetText();
+    j.check(/Delete this Job\?/.test(plain) && /Mall weekend/.test(plain) && /can't be undone/.test(plain) && !/Quote/.test(plain), 'deleting a Job on its own asks first, by name, with no Quote mentioned', plain);
+    await page.click(sheetButton('Keep it'), 'Keep it');
+    await sheetClosed();
+    j.eq(jobWrites('DELETE').length, 0, 'Keep it sends nothing');
+    await openJob('Cruz wedding');
+    await page.click(sheetButton('Delete Job'), 'Delete Job');
+    await sheetOpen('job-delete-sheet');
+    const fromQuote = await sheetText();
+    j.check(/Cruz wedding/.test(fromQuote) && /goes back to Upcoming/.test(fromQuote) && /can't be undone/.test(fromQuote), 'deleting a Job from a Quote says the Quote goes back to Upcoming', fromQuote);
+    await j.shot('delete-question');
+    fake.state.failNextWrite = true;
+    await page.click(sheetButton('Delete Job'), 'Delete Job (server fails)');
+    await page.waitUntil(`/not deleted/.test(document.querySelector('dialog[open] [role=alert]')?.textContent ?? '')`, { label: 'delete failure message' });
+    j.eq(fake.state.jobs.length, 3, 'a failed delete deleted nothing');
+
+    // 10. Deleting it: the row and its month follow, and the Quote is back in Upcoming, unchanged.
+    await page.click(sheetButton('Delete Job'), 'Delete Job');
+    await sheetClosed();
+    await page.waitUntil(`document.querySelectorAll('.ledger-job').length === 2`, { label: 'row leaves the Ledger' });
+    j.check(/Deleted Job: Cruz wedding/.test(await page.eval(`document.querySelector('.ledger-jobs .upcoming-notice')?.textContent ?? ''`)), 'the Ledger confirms the delete');
+    j.eq(jobWrites('DELETE').at(-1)?.search, '?id=eq.j-cruz&select=id', 'the delete names that Job by id');
+    j.eq(fake.state.jobs.map((x) => x.id), ['j-mall', 'j-nov'], 'only that Job was deleted');
+    listed = await months();
+    j.eq(listed.map((m) => [m.name, m.total]), [['December 2026', 'Profit ₱11,800'], ['November 2026', 'Profit ₱5,000']], "November's profit drops at once");
+    await page.waitUntil(`document.querySelectorAll('.upcoming-item').length === 1`, { label: 'Quote back in Upcoming' });
+    j.eq(await upcomingNames(), ['Cruz wedding'], 'the Quote is back in Upcoming');
+    const back = await page.eval(`document.querySelector('.upcoming-item').innerText`);
+    j.check(/₱21,600/.test(back) && (await page.eval(`!!document.querySelector('.upcoming-item-log')`)), 'as it was saved, and it can be logged as a Job again', back);
+    j.eq(JSON.stringify(fake.state.quotes[0]), quoteBefore, 'the Quote itself was never changed');
+    j.eq(fake.state.requests.slice(requestsBefore).filter((r) => r.path === '/db/rest/v1/quotes' && r.method !== 'GET').length, 0, 'nothing was written to the Quote');
+    await j.shot('after-delete');
+
+    // 11. 320px: the breakdown's buttons and the delete question fit.
+    await page.viewport(320, 700);
+    await openJob('Mall weekend');
+    const fit = await page.eval(`(() => {
+      const d = document.querySelector('dialog[open]').getBoundingClientRect();
+      const b = [...document.querySelectorAll('dialog[open] .job-details-manage button')].map((x) => x.getBoundingClientRect());
+      return { width: document.documentElement.scrollWidth, sheet: [d.left, d.right], buttons: b.map((r) => [Math.round(r.left), Math.round(r.right), Math.round(r.height)]) };
+    })()`);
+    j.check(fit.width <= 320 && fit.sheet[0] >= 0 && fit.sheet[1] <= 320 && fit.buttons.every(([l, r, h]) => l >= 0 && r <= 320 && h >= 44), '320px: the breakdown and its buttons fit, each at least 44px tall', fit);
+    await j.shot('breakdown-320');
+    await page.click(sheetButton('Delete Job'), 'Delete Job at 320px');
+    await sheetOpen('job-delete-sheet');
+    const sheet = await page.eval(`(() => { const r = document.querySelector('dialog[open]').getBoundingClientRect(); return [r.left, r.right]; })()`);
+    j.check(sheet[0] >= 0 && sheet[1] <= 320, '320px: the delete question fits', sheet);
+    await page.click(sheetButton('Keep it'), 'Keep it');
+    await j.shot('320-ledger');
+  },
+
   async variance(j) {
     const { page } = j;
     const nav = (label) => page.click(el(`byText('nav.bottom-nav .bottom-nav-item', ${JSON.stringify(label)})`), `nav ${label}`);
@@ -1597,6 +1823,20 @@ const JOURNEYS = {
     await toLedger(4);
     j.eq((await rowOf('Santos reunion')).variance, '₱1,000 better than quoted', 'a Job just logged from a Quote shows its variance');
     await j.shot('logged-from-quote');
+
+    // 6. A Job naming a Quote that can't be read says so, rather than look like a Job with no Quote.
+    const santos = fake.state.jobs.find((x) => x.name === 'Santos reunion');
+    fake.state.quotes = fake.state.quotes.filter((q) => q.id !== santos.quote_id);
+    await page.reload();
+    await toLedger(4);
+    const unread = await rowOf('Santos reunion');
+    j.eq(unread.variance, 'Quote not available', 'a Job whose Quote is missing says Quote not available on its row');
+    j.check(!/than quoted/.test(unread.text), 'and shows no variance', unread.text);
+    j.eq((await rowOf('Mall weekend')).variance, null, 'a Job with no Quote still shows nothing');
+    const unreadDetails = await openJob('Santos reunion');
+    j.check(/Quote not available/i.test(unreadDetails) && /couldn't be read/.test(unreadDetails) && !/Compared with the Quote/i.test(unreadDetails), 'its breakdown says the Quote could not be read, with no comparison', unreadDetails);
+    await j.shot('quote-not-available');
+    await closeJob();
   },
 
   async provisioning(j) {

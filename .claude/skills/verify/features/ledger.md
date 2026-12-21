@@ -6,7 +6,7 @@ Signed in, the Ledger lists Jobs below `Upcoming`, grouped by the month of each 
 
 - `ledger-unconfigured`: with sign-in unset, there is no Jobs section and the original Ledger explanation stays.
 - `ledger-signed-out`: no Jobs list, and no request for Jobs.
-- `ledger-empty`: no Jobs shows "No Jobs yet" with how to log one, not an error.
+- `ledger-empty`: no Jobs and no Business Costs shows "No Jobs or Business Costs yet" with how to log a Job and add a Business Cost, not an error.
 - `ledger-months`: months are newest first, Jobs newest first within a month by their own date (Nov 30 and Dec 6 land in different months), and each month's total includes Jobs of every Mode, losses included.
 - `ledger-loss`: a loss row looks different from a profit row, in words and colour.
 - `ledger-breakdown`: the sheet shows the Mode, net profit, photo sales with copies × price, space rental, staff with headcount × pay, and the custom Misc Fee row, and leaves out a custom row that came to ₱0.

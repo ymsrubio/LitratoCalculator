@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { JOB_ENTRY_BANNER, JOB_SAVE_COPY, jobFromQuoteBanner, localToday } from './jobs';
+import { JOB_EDIT_COPY, JOB_ENTRY_BANNER, JOB_SAVE_COPY, jobDeleteErrorText, jobDeleteQuestion, jobEditBanner, jobFromQuoteBanner, localToday } from './jobs';
 import { toIsoDate } from './repository';
 
 describe('Job wording', () => {
@@ -29,5 +29,32 @@ describe('jobFromQuoteBanner', () => {
     expect(banner.text).toMatch(/Cruz wedding/);
     expect(banner.text).toMatch(/Sun, Mar 14, 2027/);
     expect(banner.text).toMatch(/Quote itself stays as it was/);
+  });
+});
+
+describe('changing and deleting a Job (issue #19)', () => {
+  it('names the Job and its date while it is open, and says Cancel puts the numbers back', () => {
+    const banner = jobEditBanner('Cruz wedding', toIsoDate('2026-12-12')!);
+    expect(banner.title).toBe('Changing a Job');
+    expect(banner.text).toMatch(/“Cruz wedding”, from Sat, Dec 12, 2026/);
+    expect(banner.text).toMatch(/Cancel puts back/);
+    expect(JOB_EDIT_COPY.saved('Cruz wedding')).toBe('Updated Job: Cruz wedding');
+    expect(JOB_EDIT_COPY.noun).toBe('Job');
+  });
+
+  it("asks before deleting, says it can't be undone, and says a Quote goes back to Upcoming", () => {
+    const plain = jobDeleteQuestion('Mall weekend', false);
+    expect(plain.text).toMatch(/can't be undone/);
+    expect(plain.text).not.toMatch(/Quote/);
+    const fromQuote = jobDeleteQuestion('Cruz wedding', true);
+    expect(fromQuote.text).toMatch(/goes back to Upcoming/);
+    expect([fromQuote.keep, fromQuote.confirm]).toEqual(['Keep it', 'Delete Job']);
+  });
+
+  it('says nothing was deleted when deleting fails, and plainly when it was already gone', () => {
+    for (const error of [{ kind: 'signed-out' }, { kind: 'unreachable' }, { kind: 'rejected', status: 500 }] as const) {
+      expect(jobDeleteErrorText(error)).toMatch(/not deleted/);
+    }
+    expect(jobDeleteErrorText({ kind: 'not-found' })).toMatch(/already deleted/);
   });
 });

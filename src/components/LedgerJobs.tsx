@@ -2,9 +2,10 @@ import { useEffect, useState } from 'react';
 import { Plus, Receipt } from 'lucide-react';
 import { BUSINESS_COST_COPY as COPY, businessCostDeleteError } from '../lib/business-costs';
 import { MODE_LABELS } from '../lib/quotes';
+import { jobDeleteErrorText, jobDeleteQuestion } from '../lib/jobs';
 import { formatJobDate, formatMoney, groupLedgerByMonth, ledgerErrorText, profitClass } from '../lib/ledger';
 import type { BusinessCost, Job, Repository, RepositoryError } from '../lib/repository';
-import { effectClass, variancesByJob, type JobVariance } from '../lib/variance';
+import { effectClass, jobsMissingQuote, QUOTE_NOT_AVAILABLE, variancesByJob, type JobVariance } from '../lib/variance';
 import BusinessCostSheet from './BusinessCostSheet';
 import ConfirmSheet from './ConfirmSheet';
 import JobDetails from './JobDetails';
@@ -12,11 +13,26 @@ import JobDetails from './JobDetails';
 type ListState =
   | { status: 'loading' }
   | { status: 'failed'; error: RepositoryError }
-  | { status: 'loaded'; jobs: Job[]; costs: BusinessCost[]; variances: Map<string, JobVariance> };
+  | { status: 'loaded'; jobs: Job[]; costs: BusinessCost[]; variances: Map<string, JobVariance>; quoteMissing: Set<string> };
 
 type Deleting =
   | { cost: BusinessCost; status: 'asking' | 'deleting' }
   | { cost: BusinessCost; status: 'failed'; message: string };
+
+type DeletingJob =
+  | { job: Job; status: 'asking' | 'deleting' }
+  | { job: Job; status: 'failed'; message: string };
+
+interface Props {
+  repository: Repository;
+  /** Opens a Job in the Calculator to correct it (issue #19). */
+  onOpenJob: (job: Job) => void;
+  /** True while the Calculator holds something else, which changing a Job must not replace. */
+  blocked: boolean;
+  onBlocked: () => void;
+  /** Called after a Job is deleted, so a Quote it came from shows in Upcoming again. */
+  onJobDeleted: () => void;
+}
 
 /**
  * The Ledger's Jobs and Business Costs (issues #18 and #30): newest first,
@@ -32,15 +48,21 @@ type Deleting =
  * better or worse its net profit was than the Quote's stored prediction. The
  * Quotes load with the rest, and if they can't, nothing is shown either,
  * because a Job from a Quote without its variance would look like a Job with
- * no Quote. A Job with no Quote shows no variance at all.
+ * no Quote. A Job with no Quote shows no variance at all, and a Job whose
+ * Quote couldn't be read says `Quote not available`.
+ *
+ * A Job's breakdown offers Change, which opens it in the Calculator, and
+ * Delete, which asks first (issue #19). A deleted Job leaves the list at once,
+ * so its month's profit follows.
  */
-function LedgerJobs({ repository }: { repository: Repository }) {
+function LedgerJobs({ repository, onOpenJob, blocked, onBlocked, onJobDeleted }: Props) {
   const [state, setState] = useState<ListState>({ status: 'loading' });
   const [attempt, setAttempt] = useState(0);
   const [open, setOpen] = useState<Job | null>(null);
   /** The Business Cost sheet: undefined closed, null adding, a cost changing it. */
   const [editing, setEditing] = useState<BusinessCost | null | undefined>(undefined);
   const [deleting, setDeleting] = useState<Deleting | null>(null);
+  const [deletingJob, setDeletingJob] = useState<DeletingJob | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   useEffect(() => {
@@ -50,7 +72,15 @@ function LedgerJobs({ repository }: { repository: Repository }) {
       if (!jobs.ok) setState({ status: 'failed', error: jobs.error });
       else if (!costs.ok) setState({ status: 'failed', error: costs.error });
       else if (!quotes.ok) setState({ status: 'failed', error: quotes.error });
-      else setState({ status: 'loaded', jobs: jobs.value, costs: costs.value, variances: variancesByJob(jobs.value, quotes.value) });
+      else {
+        setState({
+          status: 'loaded',
+          jobs: jobs.value,
+          costs: costs.value,
+          variances: variancesByJob(jobs.value, quotes.value),
+          quoteMissing: jobsMissingQuote(jobs.value, quotes.value),
+        });
+      }
     });
     return () => {
       cancelled = true;
@@ -85,6 +115,27 @@ function LedgerJobs({ repository }: { repository: Repository }) {
     setDeleting({ cost, status: 'failed', message: businessCostDeleteError(result.error) });
   };
 
+  const changeJob = (job: Job) => {
+    setOpen(null);
+    if (blocked) onBlocked();
+    else onOpenJob(job);
+  };
+
+  const confirmDeleteJob = async () => {
+    if (!deletingJob || deletingJob.status === 'deleting') return;
+    const { job } = deletingJob;
+    setDeletingJob({ job, status: 'deleting' });
+    const result = await repository.deleteJob(job.id);
+    if (result.ok || result.error.kind === 'not-found') {
+      setState((s) => (s.status === 'loaded' ? { ...s, jobs: s.jobs.filter((j) => j.id !== job.id) } : s));
+      setDeletingJob(null);
+      setNotice(result.ok ? `Deleted Job: ${job.name}` : jobDeleteErrorText(result.error));
+      if (result.ok && job.quoteId) onJobDeleted();
+      return;
+    }
+    setDeletingJob({ job, status: 'failed', message: jobDeleteErrorText(result.error) });
+  };
+
   const empty = state.status === 'loaded' && state.jobs.length === 0 && state.costs.length === 0;
 
   return (
@@ -110,12 +161,14 @@ function LedgerJobs({ repository }: { repository: Repository }) {
       ) : empty ? (
         <div className="ledger-empty">
           <p className="upcoming-note">
-            <strong>No Jobs yet.</strong> After an event, tap Log a Job above and
-            enter what really happened: what you earned and what you spent.
+            <strong>No Jobs or Business Costs yet.</strong> After an event, tap Log a
+            Job above and enter what really happened: what you earned and what you
+            spent. When you pay for the business itself, like equipment or repairs,
+            tap Add a Business Cost.
           </p>
           <p className="upcoming-note">
-            Each Job appears here, newest first, and every month shows how much
-            profit you made in total.
+            They appear here, newest first, and every month shows how much profit
+            you made after Business Costs.
           </p>
         </div>
       ) : (
@@ -169,7 +222,10 @@ function LedgerJobs({ repository }: { repository: Repository }) {
                       <button
                         type="button"
                         className="ledger-job-open"
-                        onClick={() => setOpen(job)}
+                        onClick={() => {
+                          setNotice(null);
+                          setOpen(job);
+                        }}
                         aria-label={`${job.name}: see the breakdown`}
                       >
                         <span className="ledger-job-main">
@@ -183,6 +239,9 @@ function LedgerJobs({ repository }: { repository: Repository }) {
                               {variance.words}
                             </span>
                           )}
+                          {state.quoteMissing.has(job.id) && (
+                            <span className="ledger-job-variance is-same ledger-job-quote-missing">{QUOTE_NOT_AVAILABLE}</span>
+                          )}
                         </span>
                         <span className={`ledger-job-profit ${profitClass(job.figures.netProfit)}`}>
                           {formatMoney(job.figures.netProfit)}
@@ -194,13 +253,19 @@ function LedgerJobs({ repository }: { repository: Repository }) {
               </ul>
             </section>
           ))}
-          <p className="upcoming-hint">Tap a Job to see its full breakdown, or a Business Cost to change it.</p>
+          <p className="upcoming-hint">Tap a Job to see its full breakdown, change it or delete it. Tap a Business Cost to change it.</p>
         </>
       )}
       <JobDetails
         job={open}
         variance={open && state.status === 'loaded' ? (state.variances.get(open.id) ?? null) : null}
+        quoteMissing={open !== null && state.status === 'loaded' && state.quoteMissing.has(open.id)}
         onClose={() => setOpen(null)}
+        onChange={changeJob}
+        onDelete={(job) => {
+          setOpen(null);
+          setDeletingJob({ job, status: 'asking' });
+        }}
       />
       {editing !== undefined && (
         <BusinessCostSheet
@@ -228,6 +293,24 @@ function LedgerJobs({ repository }: { repository: Repository }) {
         <p className="quote-sheet-text">{deleting && COPY.deleteText(deleting.cost.name)}</p>
         {deleting?.status === 'failed' && <p className="quote-sheet-problem" role="alert">{deleting.message}</p>}
       </ConfirmSheet>
+      {deletingJob && (() => {
+        const question = jobDeleteQuestion(deletingJob.job.name, deletingJob.job.quoteId !== null);
+        return (
+          <ConfirmSheet
+            open
+            className="job-delete-sheet"
+            title={question.title}
+            cancelLabel={question.keep}
+            confirmLabel={deletingJob.status === 'deleting' ? 'Deleting…' : question.confirm}
+            busy={deletingJob.status === 'deleting'}
+            onCancel={() => setDeletingJob(null)}
+            onConfirm={confirmDeleteJob}
+          >
+            <p className="quote-sheet-text">{question.text}</p>
+            {deletingJob.status === 'failed' && <p className="quote-sheet-problem" role="alert">{deletingJob.message}</p>}
+          </ConfirmSheet>
+        );
+      })()}
     </section>
   );
 }

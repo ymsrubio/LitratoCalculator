@@ -104,9 +104,14 @@ export function formatJobDate(date: IsoDate): string {
 }
 
 /** Whole pesos show no decimals; any centavos show both digits: `₱2,500`, `₱7,499.50`. */
+/**
+ * Money on the Ledger. A loss reads `−₱1,250`, with a true minus sign before
+ * the peso sign, the same way a Business Cost is written, never `₱-1,250`.
+ */
 export const formatMoney = (value: number) => {
   const centavos = Math.round(value * 100) % 100 !== 0;
-  return `₱${value.toLocaleString('en-US', { minimumFractionDigits: centavos ? 2 : 0, maximumFractionDigits: 2 })}`;
+  const text = Math.abs(value).toLocaleString('en-US', { minimumFractionDigits: centavos ? 2 : 0, maximumFractionDigits: 2 });
+  return `${value < 0 && text !== '0' ? '−' : ''}₱${text}`;
 };
 
 export const profitClass = (value: number) => (value < 0 ? 'is-loss' : 'is-profit');

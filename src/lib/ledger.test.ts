@@ -148,7 +148,9 @@ describe('formatting', () => {
     expect(formatMonth('2027-01')).toBe('January 2027');
     expect(formatJobDate(toIsoDate('2026-12-19')!)).toBe('Sat, Dec 19');
     expect(formatMoney(14900)).toBe('₱14,900');
-    expect(formatMoney(-2350.5)).toBe('₱-2,350.50');
+    expect(formatMoney(-2350.5)).toBe('−₱2,350.50');
+    expect(formatMoney(-1250)).toBe('−₱1,250');
+    expect(formatMoney(-0.001)).toBe('₱0');
     expect(formatMoney(0.3)).toBe('₱0.30');
     expect(formatMoney(2500.001)).toBe('₱2,500');
   });

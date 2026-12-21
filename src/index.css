@@ -1670,6 +1670,43 @@ body.is-exporting-active .trash-btn,
   overflow-y: auto;
 }
 
+/* Changing or deleting a Job from its breakdown (issue #19). Change is the
+   bordered secondary button; Delete is a quiet red link, like a Business
+   Cost's, so it is never the obvious tap. */
+.job-details-manage {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.job-details-change {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  flex: 1 1 10rem;
+  border-color: var(--brand-deep);
+  color: var(--brand-deep);
+}
+
+.job-details-delete {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: 44px;
+  padding: 0 var(--space-3);
+  background: none;
+  border: none;
+  color: var(--loss);
+  font-family: var(--font-sans);
+  font-size: var(--text-sm);
+  font-weight: 700;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
 /* A Job's variance from its Quote (issue #31). Better or worse is said in
    words and shown in --profit or --loss, never by colour alone. */
 .ledger-job-variance {
