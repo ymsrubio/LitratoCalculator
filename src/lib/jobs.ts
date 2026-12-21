@@ -5,6 +5,7 @@
  * access is src/lib/repository.ts.
  */
 
+import { formatEventDate } from './quotes';
 import { toIsoDate, type IsoDate } from './repository';
 import type { SaveCopy } from './save-form';
 
@@ -33,6 +34,15 @@ export const JOB_ENTRY_BANNER = {
   text: 'Enter what really happened at the event, then tap Save Job. This is not saved as a Quote.',
   cancel: 'Cancel',
 };
+
+/** The banner while logging a Job from a Quote (issue #29). */
+export function jobFromQuoteBanner(name: string, eventDate: IsoDate) {
+  return {
+    title: 'Logging a Job from a Quote',
+    text: `From the Quote “${name}”, for ${formatEventDate(eventDate)}. Change anything that turned out differently, then tap Save Job. The Quote itself stays as it was.`,
+    cancel: 'Cancel',
+  };
+}
 
 /**
  * Today on the phone's own calendar, as the Job date's starting value: a Job

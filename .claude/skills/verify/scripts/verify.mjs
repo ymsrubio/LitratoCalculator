@@ -1068,6 +1068,118 @@ const JOURNEYS = {
     j.check(true, 'back online, Try again loads the Jobs');
   },
 
+  async 'job-from-quote'(j) {
+    const { page } = j;
+    const nav = (label) => page.click(el(`byText('nav.bottom-nav .bottom-nav-item', ${JSON.stringify(label)})`), `nav ${label}`);
+    const sheetText = () => page.eval(`document.querySelector('dialog.quote-sheet[open]')?.innerText ?? ''`);
+    const actionLabels = () => page.eval(el(`[...document.querySelectorAll('.actions-bar > button')].filter(visible).map((b) => b.textContent.trim())`));
+    const upcomingNames = () => page.eval(`[...document.querySelectorAll('.upcoming-item-name')].map((e) => e.textContent.trim())`);
+    const toUpcoming = async (count) => {
+      await nav('Ledger');
+      await page.waitUntil(`document.querySelectorAll('.upcoming-item').length === ${count}`, { label: `${count} Upcoming rows` });
+    };
+    const logFrom = (name) => page.click(el(`[...document.querySelectorAll('.upcoming-item')].find((li) => li.querySelector('.upcoming-item-name').textContent.trim() === ${JSON.stringify(name)})?.querySelector('.upcoming-item-log')`), `Log as Job: ${name}`);
+    const banner = () => page.eval(`document.querySelector('.job-entry-banner')?.innerText ?? ''`);
+
+    // 1. Sign-in unset: no Log as Job anywhere.
+    await openApp(page, await serverUrl('dev-auth-unconfigured'));
+    await nav('Ledger');
+    j.check(await page.eval(`!document.querySelector('.upcoming-item-log, .job-entry-banner')`), 'unconfigured: no Log as Job and no Job entry');
+
+    // 2. Signed in, two Quotes, and an unsaved calculation on screen.
+    const fake = await fakeNeon();
+    const seedInputs = {
+      mode: 'retail', rentalPrice: 15000, sellingPricePerPrint: 180, printsSoldQty: 200, spaceRentalCost: 4000,
+      commissionRate: 20, printCost: 12, printQty: 100, employeeCost: 500, employeeCount: 2, transportCost: 1000,
+      miscFees: [
+        { id: 'm1', name: 'Food / Crew Meals', type: 'unit', amount: 0, unitCount: 2, unitPrice: 150 },
+        { id: 'm2', name: 'Lights rental', type: 'flat', amount: 800, unitCount: 0, unitPrice: 0 },
+      ],
+      revenueItems: [{ id: 'r1', name: 'Magnet Add-ons', type: 'unit', amount: 0, unitCount: 10, unitPrice: 50 }],
+    };
+    const seed = (id, name, date, inputs, net) => ({
+      id, user_id: 'verify-user', name, event_date: date, mode: inputs.mode, inputs,
+      gross_revenue: 36500, total_expenses: 9500, net_profit: net, profit_margin: 74, break_even_copies: null, breakdown: {},
+      created_at: '2026-12-01T00:00:00.000Z',
+    });
+    fake.state.quotes = [
+      seed('q-a', 'Cruz wedding', '2026-12-14', seedInputs, 27000),
+      seed('q-b', 'Reyes debut', '2026-12-05', { ...seedInputs, mode: 'package', rentalPrice: 20000 }, 16500),
+    ];
+    fake.state.jobs = [];
+    await openApp(page, await serverUrl('dev-quotes-signed-in'));
+    await page.click(el(`byText('.stepper-btn', '+ 1k')`), '+ 1k');
+    await page.click(el(`byText('.stepper-btn', '+ 1k')`), '+ 1k');
+    j.eq((await readouts(page)).net, 13500, 'an unsaved calculation is on screen');
+
+    // 3. Log as Job opens Job entry prefilled from the Quote.
+    await toUpcoming(2);
+    j.eq(await page.eval(`document.querySelectorAll('.upcoming-item-log').length`), 2, 'every Upcoming Quote offers Log as Job');
+    await j.shot('upcoming-log-as-job');
+    await logFrom('Cruz wedding');
+    await page.waitUntil(el(`visible(document.querySelector('.job-entry-banner'))`), { label: 'Job entry banner' });
+    j.check(/Logging a Job from a Quote/.test(await banner()) && /Cruz wedding/.test(await banner()), 'the banner says a Job is being logged from that Quote', await banner());
+    const opened = await readouts(page);
+    j.eq([opened.mode, opened.revenue, opened.expenses, opened.net], ['🏪 Retail Booth', 36500, 9500, 27000], "Job entry starts from the Quote's Mode and every input");
+    j.check(await page.eval(el(`!!card('Lights rental')`)), "the Quote's custom row is there too");
+    j.eq((await actionLabels())[0], 'Save Job', 'Save Job is the save action');
+    await j.shot('job-from-quote-entry');
+
+    // 4. Correct what turned out differently, then save.
+    await page.click(el(`byText('.stepper-btn', '+ 500')`), '+ 500 space rental');
+    j.eq((await readouts(page)).net, 26500, 'the correction shows in the profit');
+    await page.click(el(`document.querySelector('.save-job-btn')`), 'Save Job');
+    await page.waitUntil(`!!document.querySelector('dialog.quote-sheet[open] form')`, { label: 'Job form open' });
+    j.eq(await page.eval(`[document.querySelector('dialog[open] input[name=record-name]').value, document.querySelector('dialog[open] input[type=date]').value]`), ['Cruz wedding', '2026-12-14'], "the Job starts with the Quote's name and date");
+    await page.click(el(`byText('dialog.quote-sheet button', 'Save Job')`), 'Save Job');
+    await waitToast(page, 'Logged Job: Cruz wedding');
+    const post = fake.state.requests.filter((r) => r.method === 'POST' && r.path === '/db/rest/v1/jobs').at(-1);
+    const sent = JSON.parse(post.body);
+    j.eq([sent.quote_id, sent.mode, sent.net_profit, sent.job_date], ['q-a', 'retail', 26500, '2026-12-14'], 'the Job is saved linked to its Quote, with the corrected figures');
+    j.eq(fake.state.quotes.find((q) => q.id === 'q-a').net_profit, 27000, "the Quote's own figures are unchanged");
+    j.check(await page.eval(`!document.querySelector('.job-entry-banner')`), 'saving leaves Job entry');
+    const back = await readouts(page);
+    j.eq([back.mode, back.net], ['💼 Package Rental', 13500], 'the calculation from before comes back');
+
+    // 5. The Quote is frozen: it leaves Upcoming, and the Job is in the Ledger.
+    await toUpcoming(1);
+    j.eq(await upcomingNames(), ['Reyes debut'], 'a Quote that became a Job leaves Upcoming');
+    await page.waitUntil(`document.querySelectorAll('.ledger-job').length === 1`, { label: 'Job listed' });
+    j.check(/Cruz wedding[\s\S]*₱26,500/.test(await page.eval(`document.querySelector('.ledger-job').innerText`)), 'the Job is listed in the Ledger with what really happened');
+    await j.shot('ledger-after-log');
+    const patch = await fetch(`${fake.base}/db/rest/v1/quotes?id=eq.q-a`, {
+      method: 'PATCH', headers: { Authorization: `Bearer ${FAKE_JWT}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'Changed' }),
+    }).then((r) => r.json());
+    j.eq(patch, [], 'a frozen Quote cannot be changed (the fake mirrors 0003)');
+
+    // 6. Another phone logs the same Quote first; a reload keeps the link.
+    await logFrom('Reyes debut');
+    await page.waitUntil(el(`visible(document.querySelector('.job-entry-banner'))`), { label: 'Job entry banner' });
+    await page.reload();
+    await page.waitUntil(el(`visible(document.querySelector('.job-entry-banner'))`), { label: 'Job entry after reload' });
+    j.check(/Reyes debut/.test(await banner()), 'after a reload, Job entry still names its Quote', await banner());
+    fake.state.jobs.push({ ...fake.state.jobs[0], id: 'j-other', name: 'Reyes debut', quote_id: 'q-b' });
+    await page.click(el(`document.querySelector('.save-job-btn')`), 'Save Job');
+    await page.waitUntil(`!!document.querySelector('dialog.quote-sheet[open] form')`, { label: 'Job form open' });
+    await page.click(el(`byText('dialog.quote-sheet button', 'Save Job')`), 'Save Job (already logged)');
+    await page.waitUntil(`/already been logged as a Job/.test(document.querySelector('dialog.quote-sheet [role=alert]')?.textContent ?? '')`, { label: 'already logged message' });
+    j.check(true, 'a Quote already logged on another phone is refused with a plain message');
+    const lastPost = JSON.parse(fake.state.requests.filter((r) => r.method === 'POST' && r.path === '/db/rest/v1/jobs').at(-1).body);
+    j.eq(lastPost.quote_id, 'q-b', 'the save after the reload still named its Quote');
+    await page.click(el(`byText('dialog.quote-sheet button', 'Cancel')`), 'close sheet');
+    await page.click(el(`byText('.job-entry-banner button', 'Cancel')`), 'Cancel Job entry');
+    await page.waitUntil(`!document.querySelector('.job-entry-banner')`, { label: 'banner gone' });
+    j.eq((await readouts(page)).net, 13500, 'Cancel puts back the calculation from before');
+
+    // 7. 320px: Upcoming with Log as Job fits.
+    fake.state.jobs = fake.state.jobs.filter((x) => x.id !== 'j-other');
+    await page.viewport(320, 700);
+    await toUpcoming(1);
+    const width = await page.eval('document.documentElement.scrollWidth');
+    j.check(width <= 320, '320px: Upcoming with Log as Job has no horizontal overflow', width);
+    await j.shot('upcoming-320');
+  },
+
   async provisioning(j) {
     const out = join(j.dir, 'transcript.txt');
     try {

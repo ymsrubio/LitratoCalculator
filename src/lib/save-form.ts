@@ -49,6 +49,13 @@ export function saveErrorText(error: RepositoryError, noun: string): string {
       return `Your sign-in has run out, so the ${noun} was not saved. Sign in again on the Account tab, then save.`;
     case 'unreachable':
       return `Couldn't reach the server, so the ${noun} was not saved. Check your connection and try again.`;
+    case 'rejected':
+      // A Job naming a Quote that already became a Job (another phone got
+      // there first) breaks the database's one-Job-per-Quote rule.
+      if (error.status === 409) {
+        return `That Quote has already been logged as a Job, so this ${noun} was not saved.`;
+      }
+      return `Something went wrong and the ${noun} was not saved. Please try again.`;
     case 'not-found':
       return `This ${noun} isn't there any more, so the changes were not saved. It may have been deleted on another phone.`;
     default:

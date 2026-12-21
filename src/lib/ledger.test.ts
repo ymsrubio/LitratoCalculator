@@ -17,7 +17,7 @@ function job(jobDate: string, netProfit: number, overrides: Partial<CalculationI
   const inputs = { ...defaultState(), ...overrides };
   const figures = { ...calculate(inputs), netProfit };
   n += 1;
-  return { id: `j${n}`, name: `Job ${n}`, jobDate: toIsoDate(jobDate)!, createdAt, inputs, figures };
+  return { id: `j${n}`, name: `Job ${n}`, jobDate: toIsoDate(jobDate)!, createdAt, inputs, figures, quoteId: null };
 }
 
 describe('groupJobsByMonth', () => {

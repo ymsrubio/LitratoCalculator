@@ -1522,3 +1522,31 @@ body.is-exporting-active .trash-btn,
   flex-shrink: 0;
   font-weight: 700;
 }
+
+/* Log as Job on each Upcoming Quote (issue #29): a full-width strip under
+   the row, so the row and its bin keep their size at 320px. */
+.upcoming-item {
+  flex-wrap: wrap;
+}
+
+.upcoming-item-log {
+  order: 3;
+  flex: 1 0 100%;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  background: var(--surface-card);
+  border: 1.5px solid var(--brand-deep);
+  border-radius: 10px;
+  color: var(--brand-deep);
+  font-family: var(--font-sans);
+  font-size: var(--text-sm);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.upcoming-item-log:active {
+  background: var(--surface);
+}

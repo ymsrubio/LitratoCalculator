@@ -25,4 +25,4 @@ Signed in, tapping a Quote in the Ledger's `Upcoming` opens it in the Calculator
 ## Not covered
 
 - Real Neon. That the Data API runs these updates and deletes under RLS is proved against real Postgres in `db/quotes-rls.test.ts` (the shared harness plus "editing and removing a Quote by id"), not here.
-- A Quote that has become a Job can't be changed. That rule belongs to #29, which converts Quotes into Jobs.
+- A Quote that has become a Job can't be changed. See [job-from-quote](./job-from-quote.md).
