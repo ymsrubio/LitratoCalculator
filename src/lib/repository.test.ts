@@ -5,6 +5,7 @@ import {
   createRepository,
   readDataApiConfig,
   toIsoDate,
+  type BusinessCostDraft,
   type JobDraft,
   type QuoteDraft,
   type Repository,
@@ -437,5 +438,73 @@ describe('deleteQuote', () => {
     const { repo, calls } = setup(() => json([{ id }]), null);
     expect(await repo.deleteQuote(id)).toEqual({ ok: false, error: { kind: 'signed-out' } });
     expect(calls).toHaveLength(0);
+  });
+});
+
+describe('Business Costs', () => {
+  const ID = '0b0e0f7e-0000-4000-8000-0000000000c1';
+  const costDraft: BusinessCostDraft = { name: '  Printer repair  ', amount: 0.1 + 2499.2, paidOn: toIsoDate('2026-12-03')! };
+  const costRow = (overrides: Record<string, unknown> = {}) => ({
+    id: ID,
+    user_id: 'u1',
+    name: 'Printer repair',
+    amount: '2499.30',
+    paid_on: '2026-12-03',
+    created_at: '2026-12-20T01:02:03.456+00:00',
+    ...overrides,
+  });
+  const parsed = { id: ID, name: 'Printer repair', amount: 2499.3, paidOn: '2026-12-03', createdAt: '2026-12-20T01:02:03.456+00:00' };
+
+  it('posts the name, amount to the centavo and date paid, with the JWT and never a user id', async () => {
+    const { repo, calls } = setup(() => json([costRow()], 201));
+    expect(await repo.saveBusinessCost(costDraft)).toEqual({ ok: true, value: parsed });
+    expect(calls[0].url).toBe(`${URL_BASE}/business_costs`);
+    expect(calls[0].init.method).toBe('POST');
+    expect((calls[0].init.headers as Record<string, string>).Authorization).toBe('Bearer jwt-1');
+    expect(JSON.parse(calls[0].init.body as string)).toEqual({ name: 'Printer repair', amount: 2499.3, paid_on: '2026-12-03' });
+  });
+
+  it('lists latest date paid first and skips unreadable rows', async () => {
+    const { repo, calls } = setup(() =>
+      json([
+        costRow(),
+        costRow({ id: 'b', amount: 0 }),
+        costRow({ id: 'c', amount: 'lots' }),
+        costRow({ id: 'd', paid_on: '2026-02-30' }),
+        costRow({ id: 'e', name: '' }),
+        costRow({ id: 'f', amount: 150, paid_on: '2026-11-30' }),
+      ]),
+    );
+    const result = await repo.listBusinessCosts();
+    expect(calls[0].url).toBe(`${URL_BASE}/business_costs?select=*&order=paid_on.desc,created_at.desc`);
+    expect(result.ok && result.value.map((c) => [c.id, c.amount])).toEqual([[ID, 2499.3], ['f', 150]]);
+    expect(await setup(() => json({})).repo.listBusinessCosts()).toEqual({ ok: false, error: { kind: 'invalid-response' } });
+  });
+
+  it('patches one Business Cost by id and is not-found when nothing comes back', async () => {
+    const { repo, calls } = setup(() => json([costRow({ name: 'Ink' })]));
+    const result = await repo.updateBusinessCost(ID, { ...costDraft, name: 'Ink' });
+    expect(result.ok && result.value.name).toBe('Ink');
+    expect(calls[0].url).toBe(`${URL_BASE}/business_costs?id=eq.${ID}`);
+    expect(calls[0].init.method).toBe('PATCH');
+    expect(JSON.parse(calls[0].init.body as string)).not.toHaveProperty('user_id');
+    expect(await setup(() => json([])).repo.updateBusinessCost(ID, costDraft)).toEqual({ ok: false, error: { kind: 'not-found' } });
+  });
+
+  it('deletes one Business Cost by id', async () => {
+    const { repo, calls } = setup(() => json([{ id: ID }]));
+    expect(await repo.deleteBusinessCost(ID)).toEqual({ ok: true, value: { id: ID } });
+    expect(calls[0].url).toBe(`${URL_BASE}/business_costs?id=eq.${ID}&select=id`);
+    expect(calls[0].init.method).toBe('DELETE');
+    expect(await setup(() => json([])).repo.deleteBusinessCost(ID)).toEqual({ ok: false, error: { kind: 'not-found' } });
+    expect(await setup(() => json([{ id: 'other' }])).repo.deleteBusinessCost(ID)).toEqual({ ok: false, error: { kind: 'invalid-response' } });
+  });
+
+  it('maps signed-out and network failures like the other records', async () => {
+    const { repo, calls } = setup(() => json([]), null);
+    expect(await repo.saveBusinessCost(costDraft)).toEqual({ ok: false, error: { kind: 'signed-out' } });
+    expect(calls).toHaveLength(0);
+    const offline = setup(() => Promise.reject(new TypeError('Failed to fetch')));
+    expect(await offline.repo.listBusinessCosts()).toEqual({ ok: false, error: { kind: 'unreachable' } });
   });
 });

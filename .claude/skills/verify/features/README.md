@@ -42,6 +42,7 @@ The shipped defaults below are the baseline every journey asserts against. They 
 - [Carry the calculation through sign-in](./signin-carry.md) covers Save → sign in → back to the same numbers with the sheet open, sign-out keeping them, and a cancelled sign-in.
 - [Log a Job](./jobs.md) covers Log a Job on the Ledger, the Calculator's Job-entry state, Save Job signed in and signed out, and that none of it shows while sign-in is unset.
 - [The Ledger's Jobs by month](./ledger.md) covers the Jobs list, monthly profit, a loss row, a Job's breakdown, the empty state, offline, and that none of it shows while sign-in is unset.
+- [Business Costs](./business-costs.md) covers adding, changing and deleting a Business Cost on the Ledger, its row next to the Jobs, a month's profit after Business Costs, a month with only Business Costs, and that none of it shows while sign-in is unset.
 - [Install and offline](./pwa.md) covers the PWA manifest, the service worker, and an offline reload.
 - [Narrow phones](./mobile-320.md) covers layout at 375px and 320px wide.
 - [Provisioning wizard](./provisioning.md) covers `scripts/provision.sh` in a terminal.

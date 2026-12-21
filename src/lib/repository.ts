@@ -1,5 +1,5 @@
 /**
- * The only module in the app that performs data access (issues #17 and #28, #10 §
+ * The only module in the app that performs data access (issues #17, #28 and #30, #10 §
  * "New seam"). Components hold a Repository and never see HTTP, URLs or
  * tokens.
  *
@@ -54,6 +54,24 @@ export interface Job extends JobDraft {
   createdAt: string;
 }
 
+/**
+ * What the Ledger hands over to record a Business Cost: money spent running
+ * the business that belongs to no single Job (CONTEXT.md § Business Cost,
+ * issue #30). No Mode and no rows: one name, one amount, one date.
+ */
+export interface BusinessCostDraft {
+  name: string;
+  /** Pesos, more than zero, to the centavo. */
+  amount: number;
+  /** The day it was paid; it counts in that day's month. */
+  paidOn: IsoDate;
+}
+
+export interface BusinessCost extends BusinessCostDraft {
+  id: string;
+  createdAt: string;
+}
+
 export type RepositoryError =
   | { kind: 'signed-out' }
   | { kind: 'unreachable' }
@@ -78,6 +96,13 @@ export interface Repository {
   saveJob(draft: JobDraft): Promise<Result<Job>>;
   /** Every Job of the signed-in Account, latest Job date first. */
   listJobs(): Promise<Result<Job[]>>;
+  saveBusinessCost(draft: BusinessCostDraft): Promise<Result<BusinessCost>>;
+  /** Every Business Cost of the signed-in Account, latest date paid first. */
+  listBusinessCosts(): Promise<Result<BusinessCost[]>>;
+  /** `not-found` when it was deleted meanwhile or isn't this Account's. */
+  updateBusinessCost(id: string, draft: BusinessCostDraft): Promise<Result<BusinessCost>>;
+  /** `not-found` when it is already gone or not this Account's. */
+  deleteBusinessCost(id: string): Promise<Result<{ id: string }>>;
 }
 
 export interface RepositoryDeps {
@@ -228,6 +253,19 @@ function parseJob(row: unknown): Job | null {
   return { ...rest, jobDate: date };
 }
 
+/** Validates one Business Cost row; null when it is not one. */
+function parseBusinessCost(row: unknown): BusinessCost | null {
+  if (!isRecord(row)) return null;
+  const { id, name, created_at } = row;
+  if (typeof id !== 'string' || id === '') return null;
+  if (typeof name !== 'string' || name === '') return null;
+  if (typeof created_at !== 'string' || Number.isNaN(Date.parse(created_at))) return null;
+  const paidOn = typeof row.paid_on === 'string' ? toIsoDate(row.paid_on) : null;
+  const amount = toNumber(row.amount);
+  if (!paidOn || amount === null || amount <= 0) return null;
+  return { id, name, amount, paidOn, createdAt: created_at };
+}
+
 /**
  * A list keeps every row that parses and skips any that doesn't, so one
  * unreadable record never hides the rest. Only a body that is not a list at
@@ -287,6 +325,17 @@ const jobRow = (draft: JobDraft) => ({
   job_date: draft.jobDate,
 });
 
+const businessCostRow = (draft: BusinessCostDraft) => ({
+  name: draft.name.trim(),
+  // Postgres keeps two decimals; rounding here keeps 0.1 + 0.2 from being sent.
+  amount: Math.round(draft.amount * 100) / 100,
+  paid_on: draft.paidOn,
+});
+
+/** A delete by id asks only for the id back, and it must be that id. */
+const deletedId = (id: string) =>
+  parseTouched((row) => (isRecord(row) && row.id === id ? { id } : null));
+
 export function createRepository(deps: RepositoryDeps): Repository {
   /**
    * The one place a request is made. `parse` turns the JSON body into the
@@ -336,11 +385,22 @@ export function createRepository(deps: RepositoryDeps): Repository {
     listQuotes: () =>
       request('GET', '/quotes?select=*&order=event_date.desc,created_at.desc', undefined, parseList(parseQuote)),
     updateQuote: (id, draft) => request('PATCH', `/quotes?${byId(id)}`, quoteRow(draft), parseTouched(parseQuote)),
-    deleteQuote: (id) =>
-      request('DELETE', `/quotes?${byId(id)}&select=id`, undefined, parseTouched((row) =>
-        isRecord(row) && row.id === id ? { id } : null)),
+    deleteQuote: (id) => request('DELETE', `/quotes?${byId(id)}&select=id`, undefined, deletedId(id)),
     saveJob: (draft) => request('POST', '/jobs', jobRow(draft), parseSaved(parseJob)),
     listJobs: () =>
       request('GET', '/jobs?select=*&order=job_date.desc,created_at.desc', undefined, parseList(parseJob)),
+    saveBusinessCost: (draft) =>
+      request('POST', '/business_costs', businessCostRow(draft), parseSaved(parseBusinessCost)),
+    listBusinessCosts: () =>
+      request(
+        'GET',
+        '/business_costs?select=*&order=paid_on.desc,created_at.desc',
+        undefined,
+        parseList(parseBusinessCost),
+      ),
+    updateBusinessCost: (id, draft) =>
+      request('PATCH', `/business_costs?${byId(id)}`, businessCostRow(draft), parseTouched(parseBusinessCost)),
+    deleteBusinessCost: (id) =>
+      request('DELETE', `/business_costs?${byId(id)}&select=id`, undefined, deletedId(id)),
   };
 }

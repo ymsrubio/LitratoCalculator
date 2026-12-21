@@ -15,6 +15,7 @@
 //                                 state.cancelNextSignIn), and sign-out ends it
 //   /db/rest/v1/quotes            GET lists, POST saves (PostgREST shape)
 //   /db/rest/v1/jobs              the same, ordered by job_date
+//   /db/rest/v1/business_costs    the same, ordered by paid_on
 //   PATCH/DELETE ?id=eq.<id>      update or remove one row (quotes edit, issue #27)
 import { createServer } from 'node:http';
 
@@ -25,7 +26,7 @@ export const FAKE_JWT = `${b64url({ alg: 'EdDSA', typ: 'JWT' })}.${b64url({ sub:
 
 export async function startFakeNeon() {
   let base;
-  const state = { quotes: [], jobs: [], requests: [], failNextPost: false, failNextWrite: false, session: false, cancelNextSignIn: false };
+  const state = { quotes: [], jobs: [], business_costs: [], requests: [], failNextPost: false, failNextWrite: false, session: false, cancelNextSignIn: false };
 
   const server = createServer(async (req, res) => {
     const origin = req.headers.origin ?? '*';
@@ -81,7 +82,7 @@ export async function startFakeNeon() {
       state.session = false;
       return json(200, { success: true });
     }
-    const table = { '/db/rest/v1/quotes': ['quotes', 'event_date', 'q'], '/db/rest/v1/jobs': ['jobs', 'job_date', 'j'] }[url.pathname];
+    const table = { '/db/rest/v1/quotes': ['quotes', 'event_date', 'q'], '/db/rest/v1/jobs': ['jobs', 'job_date', 'j'], '/db/rest/v1/business_costs': ['business_costs', 'paid_on', 'c'] }[url.pathname];
     if (table) {
       const [name, dateColumn, prefix] = table;
       const rows = state[name];

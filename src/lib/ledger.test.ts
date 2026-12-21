@@ -4,13 +4,13 @@ import {
   formatJobDate,
   formatMoney,
   formatMonth,
-  groupJobsByMonth,
+  groupLedgerByMonth,
   jobBreakdown,
-  jobsErrorText,
+  ledgerErrorText,
   profitClass,
 } from './ledger';
 import { defaultState } from './persistence';
-import { toIsoDate, type Job, type RepositoryError } from './repository';
+import { toIsoDate, type BusinessCost, type Job, type RepositoryError } from './repository';
 
 let n = 0;
 function job(jobDate: string, netProfit: number, overrides: Partial<CalculationInputs> = {}, createdAt = '2026-12-20T00:00:00Z'): Job {
@@ -20,15 +20,15 @@ function job(jobDate: string, netProfit: number, overrides: Partial<CalculationI
   return { id: `j${n}`, name: `Job ${n}`, jobDate: toIsoDate(jobDate)!, createdAt, inputs, figures };
 }
 
-describe('groupJobsByMonth', () => {
+describe('groupLedgerByMonth', () => {
   it('is empty for no Jobs', () => {
-    expect(groupJobsByMonth([])).toEqual([]);
+    expect(groupLedgerByMonth([])).toEqual([]);
   });
 
   it("splits months by the Job's own date, right at the boundary", () => {
     const lastOfNov = job('2026-11-30', 1000, {}, '2026-12-01T09:00:00Z');
     const firstOfDec = job('2026-12-01', 2000, {}, '2026-11-01T09:00:00Z');
-    const months = groupJobsByMonth([lastOfNov, firstOfDec]);
+    const months = groupLedgerByMonth([lastOfNov, firstOfDec]);
     expect(months.map((m) => [m.key, m.label, m.netProfit])).toEqual([
       ['2026-12', 'December 2026', 2000],
       ['2026-11', 'November 2026', 1000],
@@ -40,13 +40,13 @@ describe('groupJobsByMonth', () => {
     const b = job('2026-12-19', 1);
     const c = job('2027-01-02', 1);
     const sameDayEarlier = job('2026-12-19', 1, {}, '2026-12-19T08:00:00Z');
-    const months = groupJobsByMonth([a, b, c, sameDayEarlier]);
+    const months = groupLedgerByMonth([a, b, c, sameDayEarlier]);
     expect(months.map((m) => m.key)).toEqual(['2027-01', '2026-12']);
     expect(months[1].jobs.map((j) => j.id)).toEqual([b.id, sameDayEarlier.id, a.id]);
   });
 
   it('totals every Mode together and counts losses against the month', () => {
-    const months = groupJobsByMonth([
+    const months = groupLedgerByMonth([
       job('2026-12-05', 11500, { mode: 'package' }),
       job('2026-12-12', 14900, { mode: 'retail' }),
       job('2026-12-13', -2350.5, { mode: 'percent' }),
@@ -56,18 +56,90 @@ describe('groupJobsByMonth', () => {
   });
 
   it('can total to a loss', () => {
-    expect(groupJobsByMonth([job('2026-10-01', -500), job('2026-10-02', 200)])[0].netProfit).toBe(-300);
+    expect(groupLedgerByMonth([job('2026-10-01', -500), job('2026-10-02', 200)])[0].netProfit).toBe(-300);
   });
 
   it('adds centavos exactly', () => {
-    expect(groupJobsByMonth([job('2026-12-01', 0.1), job('2026-12-02', 0.2)])[0].netProfit).toBe(0.3);
+    expect(groupLedgerByMonth([job('2026-12-01', 0.1), job('2026-12-02', 0.2)])[0].netProfit).toBe(0.3);
   });
 
   it('does not reorder the list it was given', () => {
     const list = [job('2026-01-01', 1), job('2026-02-01', 1)];
     const ids = list.map((j) => j.id);
-    groupJobsByMonth(list);
+    groupLedgerByMonth(list);
     expect(list.map((j) => j.id)).toEqual(ids);
+  });
+});
+
+function cost(paidOn: string, amount: number, createdAt = '2026-12-20T00:00:00Z'): BusinessCost {
+  n += 1;
+  return { id: `c${n}`, name: `Cost ${n}`, amount, paidOn: toIsoDate(paidOn)!, createdAt };
+}
+
+describe('groupLedgerByMonth with Business Costs', () => {
+  it("takes each month's Business Costs away from its Jobs' net profit", () => {
+    const [month] = groupLedgerByMonth(
+      [job('2026-12-05', 11500, { mode: 'package' }), job('2026-12-12', 14900, { mode: 'retail' })],
+      [cost('2026-12-03', 2500), cost('2026-12-20', 1200.75)],
+    );
+    expect([month.jobsProfit, month.businessCosts, month.netProfit]).toEqual([26400, 3700.75, 22699.25]);
+  });
+
+  it('puts a Business Cost in the month of the day it was paid, right at the boundary', () => {
+    const months = groupLedgerByMonth([job('2026-12-01', 1000)], [cost('2026-11-30', 300), cost('2026-12-31', 50)]);
+    expect(months.map((m) => [m.key, m.businessCosts, m.netProfit])).toEqual([
+      ['2026-12', 50, 950],
+      ['2026-11', 300, -300],
+    ]);
+  });
+
+  it('shows a month with Business Costs and no Jobs as a loss', () => {
+    const months = groupLedgerByMonth([job('2026-12-05', 5000)], [cost('2026-10-14', 899.5)]);
+    expect(months.map((m) => [m.label, m.jobs.length, m.netProfit])).toEqual([
+      ['December 2026', 1, 5000],
+      ['October 2026', 0, -899.5],
+    ]);
+    expect(groupLedgerByMonth([], [cost('2027-01-02', 10)])).toMatchObject([{ key: '2027-01', netProfit: -10 }]);
+  });
+
+  it('orders Jobs and Business Costs together by date, newest first, keeping them apart by kind', () => {
+    const early = job('2026-12-02', 1);
+    const late = job('2026-12-19', 1, {}, '2026-12-19T08:00:00Z');
+    const between = cost('2026-12-10', 1);
+    const sameDayLater = cost('2026-12-19', 1, '2026-12-19T09:00:00Z');
+    const [month] = groupLedgerByMonth([early, late], [between, sameDayLater]);
+    expect(month.entries.map((e) => [e.kind, e.kind === 'job' ? e.job.id : e.cost.id])).toEqual([
+      ['business-cost', sameDayLater.id],
+      ['job', late.id],
+      ['business-cost', between.id],
+      ['job', early.id],
+    ]);
+    expect(month.jobs.map((j) => j.id)).toEqual([late.id, early.id]);
+  });
+
+  it('subtracts centavos exactly', () => {
+    const [month] = groupLedgerByMonth([job('2026-12-01', 0.3)], [cost('2026-12-02', 0.1), cost('2026-12-03', 0.2)]);
+    expect(month.netProfit).toBe(0);
+    expect(month.businessCosts).toBe(0.3);
+  });
+
+  it('never shifts a date across a month in any time zone', () => {
+    // Node re-reads TZ when it is set; src has no Node types, hence the cast.
+    const env = (globalThis as unknown as { process: { env: Record<string, string | undefined> } }).process.env;
+    const before = env.TZ;
+    try {
+      for (const tz of ['Pacific/Kiritimati', 'Pacific/Pago_Pago', 'Asia/Manila']) {
+        env.TZ = tz;
+        const months = groupLedgerByMonth([], [cost('2026-12-01', 1), cost('2026-11-30', 1)]);
+        expect(months.map((m) => [m.key, m.label])).toEqual([
+          ['2026-12', 'December 2026'],
+          ['2026-11', 'November 2026'],
+        ]);
+      }
+    } finally {
+      if (before === undefined) delete env.TZ;
+      else env.TZ = before;
+    }
   });
 });
 
@@ -76,7 +148,9 @@ describe('formatting', () => {
     expect(formatMonth('2027-01')).toBe('January 2027');
     expect(formatJobDate(toIsoDate('2026-12-19')!)).toBe('Sat, Dec 19');
     expect(formatMoney(14900)).toBe('₱14,900');
-    expect(formatMoney(-2350.5)).toBe('₱-2,350.5');
+    expect(formatMoney(-2350.5)).toBe('₱-2,350.50');
+    expect(formatMoney(0.3)).toBe('₱0.30');
+    expect(formatMoney(2500.001)).toBe('₱2,500');
   });
 
   it('marks a loss distinctly from a profit', () => {
@@ -126,13 +200,13 @@ describe('jobBreakdown', () => {
   });
 });
 
-describe('jobsErrorText', () => {
+describe('ledgerErrorText', () => {
   it('says plainly that the Ledger needs a connection when offline', () => {
-    expect(jobsErrorText({ kind: 'unreachable' })).toMatch(/needs an internet connection/);
+    expect(ledgerErrorText({ kind: 'unreachable' })).toMatch(/needs an internet connection/);
   });
 
   it('never shows a status code', () => {
     const errors: RepositoryError[] = [{ kind: 'signed-out' }, { kind: 'rejected', status: 500 }, { kind: 'invalid-response' }];
-    for (const error of errors) expect(jobsErrorText(error)).not.toMatch(/\d{3}/);
+    for (const error of errors) expect(ledgerErrorText(error)).not.toMatch(/\d{3}/);
   });
 });
