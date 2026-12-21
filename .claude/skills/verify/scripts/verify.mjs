@@ -1703,6 +1703,124 @@ const JOURNEYS = {
     await j.shot('320-ledger');
   },
 
+  async variance(j) {
+    const { page } = j;
+    const nav = (label) => page.click(el(`byText('nav.bottom-nav .bottom-nav-item', ${JSON.stringify(label)})`), `nav ${label}`);
+    const toLedger = async (jobs) => {
+      await nav('Ledger');
+      await page.waitUntil(`document.querySelectorAll('.ledger-job').length === ${jobs}`, { label: `${jobs} Jobs listed` });
+    };
+    const rowOf = (name) => page.eval(el(`(() => {
+      const li = [...document.querySelectorAll('.ledger-job')].find((r) => r.querySelector('.ledger-job-name').textContent.trim() === ${JSON.stringify(name)});
+      const v = li.querySelector('.ledger-job-variance');
+      return { text: li.innerText, variance: v?.textContent.trim() ?? null, cls: v?.className ?? '', color: v ? getComputedStyle(v).color : null };
+    })()`));
+    const openJob = async (name) => {
+      await page.click(el(`[...document.querySelectorAll('.ledger-job')].find((r) => r.querySelector('.ledger-job-name').textContent.trim() === ${JSON.stringify(name)})?.querySelector('button')`), `open ${name}`);
+      await page.waitUntil(`!!document.querySelector('dialog.job-details-sheet[open]')`, { label: 'breakdown open' });
+      return page.eval(`document.querySelector('dialog.job-details-sheet[open]').innerText`);
+    };
+    const closeJob = async () => {
+      await page.click(el(`byText('dialog.job-details-sheet button', 'Close')`), 'Close');
+      await page.waitUntil(`!document.querySelector('dialog[open]')`, { label: 'breakdown closed' });
+    };
+    const colors = () => page.eval(`(() => { const s = getComputedStyle(document.documentElement); const probe = (v) => { const e = document.createElement('span'); e.style.color = 'var(' + v + ')'; document.body.append(e); const c = getComputedStyle(e).color; e.remove(); return c; }; return { profit: probe('--profit'), loss: probe('--loss') }; })()`);
+
+    // 1. Sign-in unset: no variance anywhere.
+    await openApp(page, await serverUrl('dev-auth-unconfigured'));
+    await nav('Ledger');
+    j.check(await page.eval(`!document.querySelector('.ledger-job-variance, .job-details-variance')`), 'unconfigured: no variance shown');
+
+    // 2. Signed in: two Jobs from Quotes (one worse, one better) and one with none.
+    const fake = await fakeNeon();
+    const quoteWrites = () => fake.state.requests.filter((r) => r.path === '/db/rest/v1/quotes' && r.method !== 'GET').length;
+    const quoteWritesBefore = quoteWrites();
+    fake.state.business_costs = [];
+    const breakdown = (o) => ({ photoSales: 0, printsCost: 0, staffCost: 0, organizerCut: 0, spaceRentalCost: 0, transportCost: 0, totalMiscCost: 0, totalCustomRevenue: 0, ...o });
+    const inputs = (mode) => ({ mode, rentalPrice: 15000, sellingPricePerPrint: 150, printsSoldQty: 200, spaceRentalCost: 4000, commissionRate: 20, printCost: 12, printQty: 100, employeeCost: 500, employeeCount: 2, transportCost: 1000, miscFees: [], revenueItems: [] });
+    const figs = (gross, parts) => {
+      const b = breakdown(parts);
+      const out = b.printsCost + b.staffCost + b.organizerCut + b.spaceRentalCost + b.transportCost + b.totalMiscCost;
+      return { gross_revenue: gross, total_expenses: out, net_profit: gross - out, profit_margin: ((gross - out) / gross) * 100, break_even_copies: null, breakdown: b };
+    };
+    // The Quote's STORED prediction. Its inputs would compute to something else
+    // today: the Ledger must show what was stored, never a recalculation.
+    const cruzQuote = figs(30000, { photoSales: 30000, spaceRentalCost: 4000, printsCost: 2400, staffCost: 1000, transportCost: 1000 });
+    fake.state.quotes = [
+      { id: 'q-cruz', user_id: 'verify-user', name: 'Cruz wedding', event_date: '2026-12-12', mode: 'retail', inputs: inputs('retail'), ...cruzQuote, created_at: '2026-11-01T00:00:00.000Z' },
+      { id: 'q-reyes', user_id: 'verify-user', name: 'Reyes debut', event_date: '2026-12-05', mode: 'package', inputs: inputs('package'), ...figs(15000, { printsCost: 1200, staffCost: 1000, transportCost: 1000 }), created_at: '2026-11-02T00:00:00.000Z' },
+    ];
+    const job = (id, name, date, mode, quoteId, f) => ({ id, user_id: 'verify-user', name, job_date: date, mode, inputs: inputs(mode), quote_id: quoteId, ...f, created_at: '2026-12-15T00:00:00.000Z' });
+    fake.state.jobs = [
+      // Prints cost ₱1,500 more than quoted: ₱1,500 worse.
+      job('j-cruz', 'Cruz wedding', '2026-12-12', 'retail', 'q-cruz', figs(30000, { photoSales: 30000, spaceRentalCost: 4000, printsCost: 3900, staffCost: 1000, transportCost: 1000 })),
+      // Package price ₱2,000 higher, gas ₱250.50 lower: ₱2,250.50 better.
+      job('j-reyes', 'Reyes debut', '2026-12-05', 'package', 'q-reyes', figs(17000, { printsCost: 1200, staffCost: 1000, transportCost: 749.5 })),
+      job('j-mall', 'Mall weekend', '2026-12-08', 'package', null, figs(15000, { printsCost: 1200, staffCost: 1000, transportCost: 1000 })),
+    ];
+    await openApp(page, await serverUrl('dev-quotes-signed-in'));
+    await toLedger(3);
+    const { profit, loss } = await colors();
+    const cruz = await rowOf('Cruz wedding');
+    j.eq(cruz.variance, '₱1,500 worse than quoted', 'a Job from a Quote shows its variance on its row, in words');
+    j.check(/is-loss/.test(cruz.cls) && cruz.color === loss, 'worse is coloured --loss', [cruz.cls, cruz.color, loss]);
+    const reyes = await rowOf('Reyes debut');
+    j.eq(reyes.variance, '₱2,250.50 better than quoted', 'better is said in words, to the centavo');
+    j.check(/is-profit/.test(reyes.cls) && reyes.color === profit, 'better is coloured --profit', [reyes.cls, reyes.color, profit]);
+    const mall = await rowOf('Mall weekend');
+    j.eq(mall.variance, null, 'a Job with no Quote shows no variance at all');
+    j.check(!/quoted/i.test(mall.text), 'not even a zero', mall.text);
+    await j.shot('ledger-variance');
+
+    // 3. The breakdown: predicted, real and the variance, then what differed.
+    const details = await openJob('Cruz wedding');
+    for (const [re, label] of [
+      [/Compared with the Quote/i, 'a Compared with the Quote section'],
+      [/Predicted net profit\s*₱21,600/i, "the Quote's stored net profit (₱21,600)"],
+      [/Real net profit\s*₱20,100/i, "the Job's net profit (₱20,100)"],
+      [/₱1,500 worse than quoted/, 'the variance in words'],
+      [/Prints[\s\S]*Quoted ₱2,400, really ₱3,900[\s\S]*₱1,500 more than quoted · Worse/, 'the line that differed, and that it hurt'],
+    ]) j.check(re.test(details), `the breakdown shows ${label}`, details.replace(/\s+/g, ' ').slice(0, 400));
+    j.eq(await page.eval(`[...document.querySelectorAll('.job-details-variance-lines .job-details-label')].map((e) => e.firstChild.textContent.trim())`), ['Prints', 'Total expenses'], 'only the lines that differed are compared; matching ones are left out');
+    await j.shot('breakdown-variance');
+    await page.viewport(320, 700);
+    const sheet = await page.eval(`(() => { const r = document.querySelector('dialog.job-details-sheet[open]').getBoundingClientRect(); return { left: r.left, right: r.right }; })()`);
+    j.check(sheet.left >= 0 && sheet.right <= 320, '320px: the breakdown with its variance fits', sheet);
+    j.check(await page.eval(`[...document.querySelectorAll('.job-details-variance *')].every((e) => e.getBoundingClientRect().right <= 320.5)`), '320px: nothing in the comparison runs off the screen');
+    await j.shot('breakdown-variance-320');
+    await closeJob();
+    j.check((await page.eval('document.documentElement.scrollWidth')) <= 320, '320px: the Ledger with variances has no horizontal overflow');
+    await page.viewport(390, 844);
+    const mallDetails = await openJob('Mall weekend');
+    j.check(!/Compared with the Quote|quoted/i.test(mallDetails), 'a Job with no Quote has no comparison in its breakdown', mallDetails.replace(/\s+/g, ' ').slice(0, 200));
+    await closeJob();
+
+    // 4. The Job's figures change: its variance follows, and the Quote's prediction does not move.
+    const quoteBefore = JSON.stringify(fake.state.quotes[0]);
+    Object.assign(fake.state.jobs[0], figs(30000, { photoSales: 30000, spaceRentalCost: 4000, printsCost: 1900, staffCost: 1000, transportCost: 1000 }));
+    await page.reload();
+    await toLedger(3);
+    j.eq((await rowOf('Cruz wedding')).variance, '₱500 better than quoted', "when the Job's figures change, its variance follows");
+    j.eq(JSON.stringify(fake.state.quotes[0]), quoteBefore, "the Quote's stored prediction is unchanged");
+    j.eq(quoteWrites(), quoteWritesBefore, 'showing variance never writes to a Quote');
+
+    // 5. End to end: Log as Job from a Quote, change one figure, and its variance appears.
+    fake.state.quotes.push({ id: 'q-santos', user_id: 'verify-user', name: 'Santos reunion', event_date: '2026-12-20', mode: 'package', inputs: inputs('package'), ...figs(15000, { printsCost: 1200, staffCost: 1000, transportCost: 1000 }), created_at: '2026-11-03T00:00:00.000Z' });
+    await page.reload();
+    await nav('Ledger');
+    await page.waitUntil(`document.querySelectorAll('.upcoming-item').length === 1`, { label: 'the new Quote in Upcoming' });
+    await page.click(el(`document.querySelector('.upcoming-item-log')`), 'Log as Job');
+    await page.waitUntil(el(`visible(document.querySelector('.job-entry-banner'))`), { label: 'Job entry' });
+    await page.click(el(`byText('.stepper-btn', '+ 1k')`), '+ 1k package price');
+    await page.click(el(`document.querySelector('.save-job-btn')`), 'Save Job');
+    await page.waitUntil(`!!document.querySelector('dialog.quote-sheet[open] form')`, { label: 'Job form open' });
+    await page.click(el(`byText('dialog.quote-sheet button', 'Save Job')`), 'Save Job');
+    await waitToast(page, 'Logged Job: Santos reunion');
+    await toLedger(4);
+    j.eq((await rowOf('Santos reunion')).variance, '₱1,000 better than quoted', 'a Job just logged from a Quote shows its variance');
+    await j.shot('logged-from-quote');
+  },
+
   async provisioning(j) {
     const out = join(j.dir, 'transcript.txt');
     try {
