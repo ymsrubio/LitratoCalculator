@@ -1,26 +1,36 @@
 import { useEffect, useState } from 'react';
+import { Plus, Receipt } from 'lucide-react';
+import { BUSINESS_COST_COPY as COPY, businessCostDeleteError } from '../lib/business-costs';
 import { MODE_LABELS } from '../lib/quotes';
-import { formatJobDate, formatMoney, groupJobsByMonth, jobsErrorText, profitClass } from '../lib/ledger';
-import type { Job, Repository, RepositoryError } from '../lib/repository';
+import { formatJobDate, formatMoney, groupLedgerByMonth, ledgerErrorText, profitClass } from '../lib/ledger';
+import type { BusinessCost, Job, Repository, RepositoryError } from '../lib/repository';
 import { effectClass, variancesByJob, type JobVariance } from '../lib/variance';
+import BusinessCostSheet from './BusinessCostSheet';
+import ConfirmSheet from './ConfirmSheet';
 import JobDetails from './JobDetails';
 
 type ListState =
   | { status: 'loading' }
   | { status: 'failed'; error: RepositoryError }
-  | { status: 'loaded'; jobs: Job[]; variances: Map<string, JobVariance> };
+  | { status: 'loaded'; jobs: Job[]; costs: BusinessCost[]; variances: Map<string, JobVariance> };
+
+type Deleting =
+  | { cost: BusinessCost; status: 'asking' | 'deleting' }
+  | { cost: BusinessCost; status: 'failed'; message: string };
 
 /**
- * The Ledger's Jobs (issue #18): newest first, grouped by the month they
- * happened in, each month headed by its total net profit across Modes. A loss
- * shows in `--loss`. Tapping a Job opens its full breakdown. Loads each time
- * the Ledger opens, so a Job logged a moment ago is already here. Reading
- * needs a connection (ADR-0003), and offline it says so rather than looking
- * empty.
+ * The Ledger's Jobs and Business Costs (issues #18 and #30): newest first,
+ * grouped by the month of their own date, each month headed by its profit,
+ * the Jobs' net profit across Modes minus the Business Costs. A Business Cost
+ * row looks unlike a Job (its own edge, icon and label) so it is never taken
+ * for a Job's expenses. Tapping a Job opens its breakdown; tapping a Business
+ * Cost opens it to change or delete. Both lists load each time the Ledger
+ * opens, and if either can't load nothing is shown, because a month total
+ * without one of them would be wrong. Offline says so (ADR-0003).
  *
  * A Job logged from a Quote also shows its variance (issue #31): how much
  * better or worse its net profit was than the Quote's stored prediction. The
- * Quotes are read with the Jobs; if they can't be read, nothing is shown,
+ * Quotes load with the rest, and if they can't, nothing is shown either,
  * because a Job from a Quote without its variance would look like a Job with
  * no Quote. A Job with no Quote shows no variance at all.
  */
@@ -28,14 +38,19 @@ function LedgerJobs({ repository }: { repository: Repository }) {
   const [state, setState] = useState<ListState>({ status: 'loading' });
   const [attempt, setAttempt] = useState(0);
   const [open, setOpen] = useState<Job | null>(null);
+  /** The Business Cost sheet: undefined closed, null adding, a cost changing it. */
+  const [editing, setEditing] = useState<BusinessCost | null | undefined>(undefined);
+  const [deleting, setDeleting] = useState<Deleting | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
-    Promise.all([repository.listJobs(), repository.listQuotes()]).then(([jobs, quotes]) => {
+    Promise.all([repository.listJobs(), repository.listBusinessCosts(), repository.listQuotes()]).then(([jobs, costs, quotes]) => {
       if (cancelled) return;
       if (!jobs.ok) setState({ status: 'failed', error: jobs.error });
+      else if (!costs.ok) setState({ status: 'failed', error: costs.error });
       else if (!quotes.ok) setState({ status: 'failed', error: quotes.error });
-      else setState({ status: 'loaded', jobs: jobs.value, variances: variancesByJob(jobs.value, quotes.value) });
+      else setState({ status: 'loaded', jobs: jobs.value, costs: costs.value, variances: variancesByJob(jobs.value, quotes.value) });
     });
     return () => {
       cancelled = true;
@@ -47,17 +62,52 @@ function LedgerJobs({ repository }: { repository: Repository }) {
     setAttempt((n) => n + 1);
   };
 
+  const updateCosts = (change: (costs: BusinessCost[]) => BusinessCost[]) =>
+    setState((s) => (s.status === 'loaded' ? { ...s, costs: change(s.costs) } : s));
+
+  const saved = (cost: BusinessCost, message: string) => {
+    updateCosts((costs) => [...costs.filter((c) => c.id !== cost.id), cost]);
+    setEditing(undefined);
+    setNotice(message);
+  };
+
+  const confirmDelete = async () => {
+    if (!deleting || deleting.status === 'deleting') return;
+    const { cost } = deleting;
+    setDeleting({ cost, status: 'deleting' });
+    const result = await repository.deleteBusinessCost(cost.id);
+    if (result.ok || result.error.kind === 'not-found') {
+      updateCosts((costs) => costs.filter((c) => c.id !== cost.id));
+      setDeleting(null);
+      setNotice(result.ok ? COPY.deleted(cost.name) : businessCostDeleteError(result.error));
+      return;
+    }
+    setDeleting({ cost, status: 'failed', message: businessCostDeleteError(result.error) });
+  };
+
+  const empty = state.status === 'loaded' && state.jobs.length === 0 && state.costs.length === 0;
+
   return (
     <section className="ledger-jobs" aria-labelledby="ledger-jobs-title" aria-busy={state.status === 'loading'}>
-      <h2 id="ledger-jobs-title" className="upcoming-title">Jobs</h2>
+      <h2 id="ledger-jobs-title" className="upcoming-title">Jobs and Business Costs</h2>
+      {state.status === 'loaded' && (
+        <div className="business-cost-add">
+          <button type="button" className="business-cost-add-btn" onClick={() => setEditing(null)}>
+            <Plus size={18} />
+            <span>{COPY.add}</span>
+          </button>
+          <p className="upcoming-hint">{COPY.addNote}</p>
+        </div>
+      )}
+      {notice && <p className="upcoming-notice" role="status">{notice}</p>}
       {state.status === 'loading' ? (
-        <p className="upcoming-note">Loading your Jobs…</p>
+        <p className="upcoming-note">Loading your Ledger…</p>
       ) : state.status === 'failed' ? (
         <div className="upcoming-failed">
-          <p className="quote-sheet-problem" role="alert">{jobsErrorText(state.error)}</p>
+          <p className="quote-sheet-problem" role="alert">{ledgerErrorText(state.error)}</p>
           <button type="button" className="action-btn btn-success upcoming-retry" onClick={retry}>Try again</button>
         </div>
-      ) : state.jobs.length === 0 ? (
+      ) : empty ? (
         <div className="ledger-empty">
           <p className="upcoming-note">
             <strong>No Jobs yet.</strong> After an event, tap Log a Job above and
@@ -70,7 +120,7 @@ function LedgerJobs({ repository }: { repository: Repository }) {
         </div>
       ) : (
         <>
-          {groupJobsByMonth(state.jobs).map((month) => (
+          {groupLedgerByMonth(state.jobs, state.costs).map((month) => (
             <section key={month.key} className="ledger-month" aria-label={month.label}>
               <header className="ledger-month-header">
                 <h3 className="ledger-month-name">{month.label}</h3>
@@ -79,8 +129,39 @@ function LedgerJobs({ repository }: { repository: Repository }) {
                   <span className={profitClass(month.netProfit)}>{formatMoney(month.netProfit)}</span>
                 </span>
               </header>
+              {month.businessCosts > 0 && (
+                <p className="ledger-month-split">
+                  {COPY.split(formatMoney(month.jobsProfit), formatMoney(month.businessCosts))}
+                </p>
+              )}
               <ul className="ledger-job-list">
-                {month.jobs.map((job) => {
+                {month.entries.map((entry) => {
+                  if (entry.kind === 'business-cost') {
+                    const { cost } = entry;
+                    return (
+                      <li key={`c-${cost.id}`} className="ledger-cost">
+                        <button
+                          type="button"
+                          className="ledger-cost-open"
+                          onClick={() => {
+                            setNotice(null);
+                            setEditing(cost);
+                          }}
+                          aria-label={`${COPY.kind} ${cost.name}: change or delete`}
+                        >
+                          <Receipt size={18} className="ledger-cost-icon" aria-hidden="true" />
+                          <span className="ledger-job-main">
+                            <span className="ledger-cost-name">{cost.name}</span>
+                            <span className="ledger-job-meta">
+                              {formatJobDate(cost.paidOn)} · <span className="ledger-cost-kind">{COPY.kind}</span>
+                            </span>
+                          </span>
+                          <span className="ledger-cost-amount">−{formatMoney(cost.amount)}</span>
+                        </button>
+                      </li>
+                    );
+                  }
+                  const { job } = entry;
                   const loss = job.figures.netProfit < 0;
                   const variance = state.variances.get(job.id);
                   return (
@@ -113,7 +194,7 @@ function LedgerJobs({ repository }: { repository: Repository }) {
               </ul>
             </section>
           ))}
-          <p className="upcoming-hint">Tap a Job to see its full breakdown.</p>
+          <p className="upcoming-hint">Tap a Job to see its full breakdown, or a Business Cost to change it.</p>
         </>
       )}
       <JobDetails
@@ -121,6 +202,32 @@ function LedgerJobs({ repository }: { repository: Repository }) {
         variance={open && state.status === 'loaded' ? (state.variances.get(open.id) ?? null) : null}
         onClose={() => setOpen(null)}
       />
+      {editing !== undefined && (
+        <BusinessCostSheet
+          key={editing?.id ?? 'new'}
+          repository={repository}
+          cost={editing}
+          onClose={() => setEditing(undefined)}
+          onSaved={saved}
+          onDelete={(cost) => {
+            setEditing(undefined);
+            setDeleting({ cost, status: 'asking' });
+          }}
+        />
+      )}
+      <ConfirmSheet
+        open={deleting !== null}
+        className="business-cost-delete-sheet"
+        title={COPY.deleteTitle}
+        cancelLabel={COPY.keep}
+        confirmLabel={deleting?.status === 'deleting' ? 'Deleting…' : COPY.confirmDelete}
+        busy={deleting?.status === 'deleting'}
+        onCancel={() => setDeleting(null)}
+        onConfirm={confirmDelete}
+      >
+        <p className="quote-sheet-text">{deleting && COPY.deleteText(deleting.cost.name)}</p>
+        {deleting?.status === 'failed' && <p className="quote-sheet-problem" role="alert">{deleting.message}</p>}
+      </ConfirmSheet>
     </section>
   );
 }

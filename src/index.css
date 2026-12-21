@@ -1551,6 +1551,125 @@ body.is-exporting-active .trash-btn,
   background: var(--surface);
 }
 
+/* Business Costs on the Ledger (issue #30). A Business Cost must never be
+   taken for a Job or a Job's expenses, so its row is flat on the page tint
+   with a dashed border, a receipt icon and the words "Business Cost", and
+   its amount is shown as money out in the plain text colour. */
+.business-cost-add {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.business-cost-add-btn {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  padding: 0 var(--space-3);
+  background: var(--surface-card);
+  border: 1.5px dashed var(--brand-deep);
+  border-radius: 12px;
+  color: var(--brand-deep);
+  font-family: var(--font-sans);
+  font-size: var(--text-base);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.business-cost-add-btn:active {
+  background: var(--surface);
+}
+
+.ledger-month-split {
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.ledger-cost {
+  display: flex;
+  padding: var(--space-1);
+  background: var(--surface);
+  border: 1.5px dashed var(--border);
+  border-radius: 14px;
+}
+
+.ledger-cost-open {
+  flex: 1;
+  min-width: 0;
+  min-height: 52px;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  background: none;
+  border: none;
+  border-radius: 10px;
+  font-family: var(--font-sans);
+  text-align: left;
+  color: inherit;
+  cursor: pointer;
+}
+
+.ledger-cost-open:active {
+  background: var(--surface-card);
+}
+
+.ledger-cost-open .ledger-job-main {
+  flex: 1;
+}
+
+.ledger-cost-icon {
+  flex-shrink: 0;
+  color: var(--text-muted);
+}
+
+.ledger-cost-name {
+  font-size: var(--text-base);
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.ledger-cost-kind {
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  font-size: var(--text-xs);
+}
+
+.ledger-cost-amount {
+  flex-shrink: 0;
+  font-size: var(--text-base);
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.business-cost-delete {
+  align-self: center;
+  min-height: 44px;
+  padding: 0 var(--space-4);
+  background: none;
+  border: none;
+  color: var(--loss);
+  font-family: var(--font-sans);
+  font-size: var(--text-base);
+  font-weight: 700;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.business-cost-delete:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.business-cost-sheet {
+  overflow-y: auto;
+}
+
 /* A Job's variance from its Quote (issue #31). Better or worse is said in
    words and shown in --profit or --loss, never by colour alone. */
 .ledger-job-variance {

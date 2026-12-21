@@ -1,6 +1,6 @@
 # The Ledger's Jobs by month
 
-Signed in, the Ledger lists Jobs below `Upcoming`, grouped by the month of each Job's date, newest first, and each month shows `Profit ₱…`, the sum of its Jobs' net profit across Modes (issue #18). A loss row has a `--loss` left edge, a `Loss` tag and a `--loss` figure. Tapping a row opens `dialog.job-details-sheet`: the four figures, then every revenue and expense line with the inputs behind it. The UI is `src/components/LedgerJobs.tsx` and `src/components/JobDetails.tsx`; grouping, totals, breakdown lines and error words are pure functions in `src/lib/ledger.ts`. Data comes from `repository.listJobs()`.
+Signed in, the Ledger lists Jobs below `Upcoming`, grouped by the month of each Job's date, newest first, and each month shows `Profit ₱…`, the sum of its Jobs' net profit across Modes (issue #18). A loss row has a `--loss` left edge, a `Loss` tag and a `--loss` figure. Tapping a row opens `dialog.job-details-sheet`: the four figures, then every revenue and expense line with the inputs behind it. The UI is `src/components/LedgerJobs.tsx` and `src/components/JobDetails.tsx`; grouping, totals, breakdown lines and error words are pure functions in `src/lib/ledger.ts`. Data comes from `repository.listJobs()` and `repository.listBusinessCosts()`; with no Business Costs, a month's profit is its Jobs' total, which is what this journey checks. Business Costs and the subtracted total are the [business-costs](./business-costs.md) journey.
 
 ## Sub-features
 

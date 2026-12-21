@@ -5,7 +5,7 @@ Signed in, a Job logged from a Quote shows its variance on its Ledger row: how m
 ## Sub-features
 
 - `variance-unconfigured`: with sign-in unset, no variance is shown anywhere.
-- `variance-row`: a Job from a Quote says e.g. `₱1,500 worse than quoted` in `--loss`, or `₱2,250.5 better than quoted` in `--profit`, to the centavo. A Job with no Quote shows no variance, not even zero.
+- `variance-row`: a Job from a Quote says e.g. `₱1,500 worse than quoted` in `--loss`, or `₱2,250.50 better than quoted` in `--profit`, to the centavo. A Job with no Quote shows no variance, not even zero.
 - `variance-breakdown`: the breakdown shows the Quote's STORED net profit (the seeded Quote's inputs would compute something else today), the Job's net profit, the variance, and only the lines that differed, each with `Quoted ₱…, really ₱…` and `· Better` or `· Worse`. A Job with no Quote has no comparison.
 - `variance-follows`: when the Job's stored figures change, its variance follows after a reload; the Quote's row is unchanged, and showing variance never writes to a Quote.
 - `variance-logged`: a Job just logged from a Quote through `Log as Job`, with one figure changed, shows its variance on the Ledger.

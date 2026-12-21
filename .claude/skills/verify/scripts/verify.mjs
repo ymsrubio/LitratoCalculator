@@ -1089,6 +1089,7 @@ const JOURNEYS = {
 
     // 3. Signed in with no Jobs: a friendly explanation, not a blank screen.
     fake.state.jobs = [];
+    fake.state.business_costs = [];
     await openApp(page, await serverUrl('dev-quotes-signed-in'));
     await toJobs();
     await page.waitUntil(`!!document.querySelector('.ledger-empty')`, { label: 'empty state' });
@@ -1169,6 +1170,173 @@ const JOURNEYS = {
     await page.click(el(`byText('.ledger-jobs button', 'Try again')`), 'Try again');
     await page.waitUntil(`document.querySelectorAll('.ledger-job').length === 3`, { label: 'Jobs back after reconnecting' });
     j.check(true, 'back online, Try again loads the Jobs');
+  },
+
+  async 'business-costs'(j) {
+    const { page } = j;
+    const nav = (label) => page.click(el(`byText('nav.bottom-nav .bottom-nav-item', ${JSON.stringify(label)})`), `nav ${label}`);
+    const costRequests = (method) => fake.state.requests.filter((r) => r.path === '/db/rest/v1/business_costs' && (!method || r.method === method));
+    const months = () => page.eval(`[...document.querySelectorAll('.ledger-month')].map((m) => ({
+      name: m.querySelector('.ledger-month-name').textContent.trim(),
+      total: m.querySelector('.ledger-month-total').textContent.replace(/\s+/g, ' ').trim(),
+      loss: !!m.querySelector('.ledger-month-total .is-loss'),
+      split: m.querySelector('.ledger-month-split')?.textContent.trim() ?? null,
+      entries: [...m.querySelectorAll('.ledger-job-list > li')].map((li) => (li.classList.contains('ledger-cost') ? 'cost: ' : 'job: ') + li.querySelector('.ledger-job-name, .ledger-cost-name').textContent.trim()),
+    }))`);
+    const toLedger = async () => {
+      await nav('Ledger');
+      await page.waitUntil(`!!document.querySelector('.ledger-jobs') && document.querySelector('.ledger-jobs').getAttribute('aria-busy') === 'false'`, { label: 'Ledger loaded' });
+    };
+    const sheetOpen = (open = true) => page.waitUntil(`${open ? '!!' : '!'}document.querySelector('dialog.business-cost-sheet[open]')`, { label: open ? 'Business Cost sheet open' : 'Business Cost sheet closed' });
+    const sheetButton = (text) => el(`byText('dialog.business-cost-sheet[open] button', ${JSON.stringify(text)})`);
+    const field = (name) => `document.querySelector('dialog.business-cost-sheet[open] input[name=business-cost-${name}]')`;
+    const typeDate = async (mmddyyyy) => {
+      await page.eval(`${field('date')}.focus()`);
+      for (const ch of mmddyyyy) {
+        await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: ch, text: ch, unmodifiedText: ch });
+        await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: ch });
+      }
+    };
+    const notice = () => page.eval(`document.querySelector('.ledger-jobs .upcoming-notice')?.textContent ?? ''`);
+    const openCost = (name) => page.click(el(`[...document.querySelectorAll('.ledger-cost')].find((li) => li.querySelector('.ledger-cost-name').textContent.trim() === ${JSON.stringify(name)})?.querySelector('button')`), `open ${name}`);
+    let fake;
+
+    // 1. Sign-in unset: no Business Costs anywhere, and the old words stay.
+    await openApp(page, await serverUrl('dev-auth-unconfigured'));
+    await nav('Ledger');
+    j.check(await page.eval(`!document.querySelector('.business-cost-add-btn, .ledger-cost, .business-cost-sheet')`), 'unconfigured: no way to add a Business Cost and none listed');
+
+    // 2. Signed out: nothing to add, and nothing asked of the Data API.
+    fake = await fakeNeon();
+    await openApp(page, await serverUrl('dev-quotes-signed-out'));
+    const costReadsBefore = costRequests().length;
+    await nav('Ledger');
+    j.check(await page.eval(`!document.querySelector('.business-cost-add-btn, .ledger-cost')`), 'signed out: no Business Costs section');
+    j.eq(costRequests().length, costReadsBefore, 'signed out: no request for Business Costs');
+
+    // 3. Signed in, with Jobs in December (₱10,000 together) and November.
+    const job = (id, name, date, net) => ({
+      id, user_id: 'verify-user', name, job_date: date, mode: 'package', inputs: { mode: 'package', rentalPrice: 15000 },
+      gross_revenue: 15000, total_expenses: 15000 - net, net_profit: net, profit_margin: (net / 15000) * 100, break_even_copies: null,
+      breakdown: {}, created_at: '2026-12-20T00:00:00.000Z',
+    });
+    fake.state.jobs = [job('j-wed', 'Santos wedding', '2026-12-19', 11250), job('j-mall', 'Mall weekend', '2026-12-06', -1250), job('j-nov', 'Reyes debut', '2026-11-30', 13900)];
+    fake.state.business_costs = [];
+    await openApp(page, await serverUrl('dev-quotes-signed-in'));
+    await toLedger();
+    j.eq((await months()).map((m) => m.total), ['Profit ₱10,000', 'Profit ₱13,900'], 'before any Business Cost, months total their Jobs');
+    j.check(await page.eval(el(`visible(document.querySelector('.business-cost-add-btn'))`)), 'signed in: Add a Business Cost is offered');
+
+    // 4. Add one: a bad amount is refused before anything is sent.
+    await page.click(el(`document.querySelector('.business-cost-add-btn')`), 'Add a Business Cost');
+    await sheetOpen();
+    const sheetText = await page.eval(`document.querySelector('dialog.business-cost-sheet[open]').innerText`);
+    j.check(/Add a Business Cost/.test(sheetText) && /Amount paid/i.test(sheetText) && /Date paid/i.test(sheetText) && !/Mode|Package|Retail/i.test(sheetText), 'the sheet asks for a name, one amount and the date paid, with no Mode', sheetText);
+    const postsBefore = costRequests('POST').length;
+    await page.fill(el(field('name')), 'Printer repair', 'name');
+    await page.fill(el(field('amount')), '0', 'amount');
+    await page.click(sheetButton('Save Business Cost'), 'Save (amount 0)');
+    await page.waitUntil(`/more than ₱0/.test(document.querySelector('dialog.business-cost-sheet [role=alert]')?.textContent ?? '')`, { label: 'amount problem' });
+    j.eq(costRequests('POST').length, postsBefore, 'an amount of 0 is refused, and nothing is sent');
+    await page.fill(el(field('amount')), '2,500.50', 'amount');
+    await typeDate('12032026');
+    fake.state.failNextPost = true;
+    await page.click(sheetButton('Save Business Cost'), 'Save (server down)');
+    await page.waitUntil(`/not saved/.test(document.querySelector('dialog.business-cost-sheet [role=alert]')?.textContent ?? '')`, { label: 'not saved message' });
+    j.check(true, 'a server failure keeps the sheet open and says it was not saved');
+    await page.click(sheetButton('Save Business Cost'), 'Save Business Cost');
+    await sheetOpen(false);
+    j.eq(await notice(), 'Added Business Cost: Printer repair', 'a good save is confirmed on the Ledger');
+    const posted = costRequests('POST').at(-1);
+    const sent = JSON.parse(posted.body);
+    j.eq(sent, { name: 'Printer repair', amount: 2500.5, paid_on: '2026-12-03' }, 'the POST carries the name, amount and date paid, and no user id');
+    j.eq(posted.headers.authorization, `Bearer ${FAKE_JWT}`, 'the POST carries the JWT');
+
+    // 5. December's profit is its Jobs' net profit minus the Business Cost.
+    let listed = await months();
+    j.eq(listed[0].total, 'Profit ₱7,499.50', "December's profit is ₱10,000 of Jobs minus ₱2,500.50");
+    j.eq(listed[0].split, 'Jobs ₱10,000 − Business Costs ₱2,500.50', 'the month says how its profit came about');
+    j.eq(listed[0].entries, ['job: Santos wedding', 'job: Mall weekend', 'cost: Printer repair'], 'Jobs and Business Costs are listed together by date, newest first');
+    j.eq(listed[1].total, 'Profit ₱13,900', 'November is untouched');
+    j.eq(await page.eval(`document.querySelectorAll('.ledger-job').length`), 3, 'a Business Cost is not counted as a Job');
+    const row = await page.eval(el(`(() => {
+      const cost = document.querySelector('.ledger-cost');
+      const job = document.querySelector('.ledger-job');
+      const cs = getComputedStyle(cost), js = getComputedStyle(job);
+      return { text: cost.innerText, icon: !!cost.querySelector('svg'), border: cs.borderTopStyle, bg: cs.backgroundColor, jobBorder: js.borderTopStyle, jobBg: js.backgroundColor };
+    })()`));
+    j.check(/Business Cost/i.test(row.text) && /Thu, Dec 3/.test(row.text) && /−₱2,500.5/.test(row.text) && !/Package|Retail|Percentage/.test(row.text), 'a Business Cost row shows its name, date paid, amount as money out, and the words Business Cost', row.text);
+    j.check(row.icon && row.border === 'dashed' && row.jobBorder !== 'dashed' && row.bg !== row.jobBg, 'a Business Cost row looks unlike a Job (icon, dashed edge, flat background)', row);
+    await j.shot('ledger-with-business-cost');
+
+    // 6. A month with only a Business Cost shows a loss.
+    await page.click(el(`document.querySelector('.business-cost-add-btn')`), 'Add a Business Cost');
+    await sheetOpen();
+    await page.fill(el(field('name')), 'Backdrop stand', 'name');
+    await page.fill(el(field('amount')), '899', 'amount');
+    await typeDate('10142026');
+    await page.click(sheetButton('Save Business Cost'), 'Save Business Cost');
+    await sheetOpen(false);
+    listed = await months();
+    j.eq(listed.map((m) => m.name), ['December 2026', 'November 2026', 'October 2026'], 'a month with only a Business Cost appears');
+    j.check(listed[2].total === 'Profit ₱-899' && listed[2].loss, 'October, with no Jobs, shows a loss of ₱899', listed[2]);
+
+    // 7. Change one: the sheet starts from it, and the total follows.
+    await openCost('Printer repair');
+    await sheetOpen();
+    j.eq(await page.eval(`['name', 'amount', 'date'].map((f) => document.querySelector('dialog.business-cost-sheet[open] input[name=business-cost-' + f + ']').value)`), ['Printer repair', '2500.50', '2026-12-03'], 'changing a Business Cost starts from what was saved');
+    await page.fill(el(field('amount')), '3000', 'amount');
+    await page.click(sheetButton('Save changes'), 'Save changes');
+    await sheetOpen(false);
+    const patch = costRequests('PATCH').at(-1);
+    const printerId = fake.state.business_costs.find((c) => c.name === 'Printer repair').id;
+    j.eq(patch.search, `?id=eq.${printerId}`, 'the change is a PATCH of that one row, by id');
+    j.eq(JSON.parse(patch.body).amount, 3000, 'the PATCH carries the new amount');
+    j.eq(fake.state.business_costs.length, 2, 'changing creates no new Business Cost');
+    j.eq(await notice(), 'Updated Business Cost: Printer repair', 'the change is confirmed');
+    j.eq((await months())[0].total, 'Profit ₱7,000', "December's profit follows the change");
+
+    // 8. Delete one, after a question. Keep it sends nothing.
+    const deletesBefore = costRequests('DELETE').length;
+    await openCost('Backdrop stand');
+    await sheetOpen();
+    await page.click(sheetButton('Delete'), 'Delete');
+    await page.waitUntil(`!!document.querySelector('dialog.business-cost-delete-sheet[open]')`, { label: 'delete question' });
+    const question = await page.eval(`document.querySelector('dialog.business-cost-delete-sheet[open]').innerText`);
+    j.check(/Delete this Business Cost\?/.test(question) && /Backdrop stand/.test(question) && /can.t be undone/.test(question), 'deleting asks first, by name, and says it cannot be undone', question);
+    await j.shot('delete-question');
+    await page.click(el(`byText('dialog.business-cost-delete-sheet button', 'Keep it')`), 'Keep it');
+    await page.waitUntil(`!document.querySelector('dialog[open]')`, { label: 'question closed' });
+    j.eq(costRequests('DELETE').length, deletesBefore, 'Keep it sends nothing');
+    await openCost('Backdrop stand');
+    await sheetOpen();
+    await page.click(sheetButton('Delete'), 'Delete');
+    await page.waitUntil(`!!document.querySelector('dialog.business-cost-delete-sheet[open]')`, { label: 'delete question' });
+    await page.click(el(`byText('dialog.business-cost-delete-sheet button', 'Delete')`), 'Delete (confirm)');
+    await page.waitUntil(`!document.querySelector('dialog[open]')`, { label: 'deleted' });
+    j.eq(costRequests('DELETE').length, deletesBefore + 1, 'confirming sends one DELETE');
+    j.eq(fake.state.business_costs.map((c) => c.name), ['Printer repair'], 'the Business Cost is gone from the database');
+    j.eq((await months()).map((m) => m.name), ['December 2026', 'November 2026'], 'its month goes with it');
+    j.eq(await notice(), 'Deleted Business Cost: Backdrop stand', 'the delete is confirmed');
+
+    // 9. Never called an expense or overhead, and still there after a reload.
+    await page.reload();
+    await toLedger();
+    j.eq((await months())[0].total, 'Profit ₱7,000', 'after a reload, December still subtracts the Business Cost');
+    await openCost('Printer repair');
+    await sheetOpen();
+    const words = await page.eval(`[...document.querySelectorAll('.ledger-cost, .ledger-month-split, .business-cost-add, dialog.business-cost-sheet')].map((e) => e.innerText).join(' ')`);
+    j.check(!/expense|overhead/i.test(words), 'no Business Cost text says "expense" or "overhead"', words.replace(/\s+/g, ' ').slice(0, 300));
+
+    // 10. 320px: the sheet and the Ledger fit.
+    await page.viewport(320, 700);
+    const sheet = await page.eval(`(() => { const r = document.querySelector('dialog.business-cost-sheet[open]').getBoundingClientRect(); return { left: r.left, right: r.right }; })()`);
+    j.check(sheet.left >= 0 && sheet.right <= 320, '320px: the Business Cost sheet fits', sheet);
+    await j.shot('sheet-320');
+    await page.click(sheetButton('Cancel'), 'Cancel');
+    await sheetOpen(false);
+    j.check((await page.eval('document.documentElement.scrollWidth')) <= 320, '320px: the Ledger with a Business Cost has no horizontal overflow');
+    await j.shot('ledger-320');
   },
 
   async 'job-from-quote'(j) {
@@ -1345,6 +1513,7 @@ const JOURNEYS = {
     const fake = await fakeNeon();
     const quoteWrites = () => fake.state.requests.filter((r) => r.path === '/db/rest/v1/quotes' && r.method !== 'GET').length;
     const quoteWritesBefore = quoteWrites();
+    fake.state.business_costs = [];
     const breakdown = (o) => ({ photoSales: 0, printsCost: 0, staffCost: 0, organizerCut: 0, spaceRentalCost: 0, transportCost: 0, totalMiscCost: 0, totalCustomRevenue: 0, ...o });
     const inputs = (mode) => ({ mode, rentalPrice: 15000, sellingPricePerPrint: 150, printsSoldQty: 200, spaceRentalCost: 4000, commissionRate: 20, printCost: 12, printQty: 100, employeeCost: 500, employeeCount: 2, transportCost: 1000, miscFees: [], revenueItems: [] });
     const figs = (gross, parts) => {
@@ -1374,7 +1543,7 @@ const JOURNEYS = {
     j.eq(cruz.variance, '₱1,500 worse than quoted', 'a Job from a Quote shows its variance on its row, in words');
     j.check(/is-loss/.test(cruz.cls) && cruz.color === loss, 'worse is coloured --loss', [cruz.cls, cruz.color, loss]);
     const reyes = await rowOf('Reyes debut');
-    j.eq(reyes.variance, '₱2,250.5 better than quoted', 'better is said in words, to the centavo');
+    j.eq(reyes.variance, '₱2,250.50 better than quoted', 'better is said in words, to the centavo');
     j.check(/is-profit/.test(reyes.cls) && reyes.color === profit, 'better is coloured --profit', [reyes.cls, reyes.color, profit]);
     const mall = await rowOf('Mall weekend');
     j.eq(mall.variance, null, 'a Job with no Quote shows no variance at all');

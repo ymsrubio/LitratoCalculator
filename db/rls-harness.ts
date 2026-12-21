@@ -89,6 +89,12 @@ export interface OwnerOnlyTable {
   noun: string;
   /** The table's own date column, e.g. `event_date` or `job_date`. */
   dateColumn: string;
+  /**
+   * The columns of one row besides `name`, for a table that isn't a saved
+   * calculation (e.g. a Business Cost). Defaults to `calculationRow(dateColumn)`,
+   * which also adds the Mode-mismatch check.
+   */
+  row?: Record<string, unknown>;
 }
 
 /**
@@ -96,12 +102,12 @@ export interface OwnerOnlyTable {
  * no cross-Account read, update, delete or insert, and each policy pinned in
  * pg_policies. Call it at the top level of a *-rls.test.ts file.
  */
-export function describeOwnerOnlyTable({ table, noun, dateColumn }: OwnerOnlyTable) {
+export function describeOwnerOnlyTable({ table, noun, dateColumn, row: customRow }: OwnerOnlyTable) {
   let db: PGlite;
   let aliceRow: string;
 
   async function write(tx: Transaction, name: string, overrides: Record<string, unknown>, returning: string) {
-    const row: Record<string, unknown> = { name, ...calculationRow(dateColumn), ...overrides };
+    const row: Record<string, unknown> = { name, ...(customRow ?? calculationRow(dateColumn)), ...overrides };
     const columns = Object.keys(row);
     const placeholders = columns.map((_, i) => `$${i + 1}`).join(', ');
     const { rows } = await tx.query<{ id: string; user_id: string }>(
@@ -227,10 +233,12 @@ export function describeOwnerOnlyTable({ table, noun, dateColumn }: OwnerOnlyTab
       expect(rows[0].on).toBe(true);
     });
 
-    it(`rejects a ${noun} whose stored inputs disagree with its Mode`, async () => {
-      await expect(
-        as(db, ALICE, (tx) => insert(tx, 'Mismatch', { inputs: JSON.stringify({ mode: 'retail' }) })),
-      ).rejects.toThrow(/check constraint/);
-    });
+    if (!customRow) {
+      it(`rejects a ${noun} whose stored inputs disagree with its Mode`, async () => {
+        await expect(
+          as(db, ALICE, (tx) => insert(tx, 'Mismatch', { inputs: JSON.stringify({ mode: 'retail' }) })),
+        ).rejects.toThrow(/check constraint/);
+      });
+    }
   });
 }
