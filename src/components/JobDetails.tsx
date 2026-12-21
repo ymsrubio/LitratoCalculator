@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { Pencil, Trash2 } from 'lucide-react';
 import { formatEventDate, MODE_LABELS } from '../lib/quotes';
 import { formatMoney, jobBreakdown, profitClass, type BreakdownLine } from '../lib/ledger';
 import type { Job } from '../lib/repository';
@@ -7,6 +8,10 @@ interface Props {
   /** The Job to show, or null when the sheet is closed. */
   job: Job | null;
   onClose: () => void;
+  /** Opens the Job in the Calculator to correct it (issue #19). */
+  onChange: (job: Job) => void;
+  /** Asks before deleting the Job (issue #19). */
+  onDelete: (job: Job) => void;
 }
 
 function Lines({ title, lines, kind }: { title: string; lines: BreakdownLine[]; kind: 'revenue' | 'expense' }) {
@@ -30,10 +35,11 @@ function Lines({ title, lines, kind }: { title: string; lines: BreakdownLine[]; 
 
 /**
  * One Job's full breakdown (issue #18): its four figures, then every revenue
- * and expense line with the inputs that produced it. Read-only; the Android
- * back button and Escape close it.
+ * and expense line with the inputs that produced it. Change opens it in the
+ * Calculator and Delete asks first (issue #19); the Android back button and
+ * Escape close it.
  */
-function JobDetails({ job, onClose }: Props) {
+function JobDetails({ job, onClose, onChange, onDelete }: Props) {
   const dialogRef = useRef<HTMLDialogElement>(null);
 
   useEffect(() => {
@@ -81,6 +87,16 @@ function JobDetails({ job, onClose }: Props) {
           </dl>
           <Lines title="Revenue" lines={breakdown.revenue} kind="revenue" />
           <Lines title="Expenses" lines={breakdown.expenses} kind="expense" />
+          <div className="job-details-manage">
+            <button type="button" className="form-btn-cancel job-details-change" onClick={() => onChange(job)}>
+              <Pencil size={16} aria-hidden="true" />
+              <span>Change this Job</span>
+            </button>
+            <button type="button" className="job-details-delete" onClick={() => onDelete(job)}>
+              <Trash2 size={16} aria-hidden="true" />
+              <span>Delete Job</span>
+            </button>
+          </div>
           <div className="form-actions-row">
             <button type="button" className="form-btn-save" onClick={onClose}>Close</button>
           </div>

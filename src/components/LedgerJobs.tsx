@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Plus, Receipt } from 'lucide-react';
 import { BUSINESS_COST_COPY as COPY, businessCostDeleteError } from '../lib/business-costs';
 import { MODE_LABELS } from '../lib/quotes';
+import { jobDeleteErrorText, jobDeleteQuestion } from '../lib/jobs';
 import { formatJobDate, formatMoney, groupLedgerByMonth, ledgerErrorText, profitClass } from '../lib/ledger';
 import type { BusinessCost, Job, Repository, RepositoryError } from '../lib/repository';
 import BusinessCostSheet from './BusinessCostSheet';
@@ -17,6 +18,21 @@ type Deleting =
   | { cost: BusinessCost; status: 'asking' | 'deleting' }
   | { cost: BusinessCost; status: 'failed'; message: string };
 
+type DeletingJob =
+  | { job: Job; status: 'asking' | 'deleting' }
+  | { job: Job; status: 'failed'; message: string };
+
+interface Props {
+  repository: Repository;
+  /** Opens a Job in the Calculator to correct it (issue #19). */
+  onOpenJob: (job: Job) => void;
+  /** True while the Calculator holds something else, which changing a Job must not replace. */
+  blocked: boolean;
+  onBlocked: () => void;
+  /** Called after a Job is deleted, so a Quote it came from shows in Upcoming again. */
+  onJobDeleted: () => void;
+}
+
 /**
  * The Ledger's Jobs and Business Costs (issues #18 and #30): newest first,
  * grouped by the month of their own date, each month headed by its profit,
@@ -26,14 +42,19 @@ type Deleting =
  * Cost opens it to change or delete. Both lists load each time the Ledger
  * opens, and if either can't load nothing is shown, because a month total
  * without one of them would be wrong. Offline says so (ADR-0003).
+ *
+ * A Job's breakdown offers Change, which opens it in the Calculator, and
+ * Delete, which asks first (issue #19). A deleted Job leaves the list at once,
+ * so its month's profit follows.
  */
-function LedgerJobs({ repository }: { repository: Repository }) {
+function LedgerJobs({ repository, onOpenJob, blocked, onBlocked, onJobDeleted }: Props) {
   const [state, setState] = useState<ListState>({ status: 'loading' });
   const [attempt, setAttempt] = useState(0);
   const [open, setOpen] = useState<Job | null>(null);
   /** The Business Cost sheet: undefined closed, null adding, a cost changing it. */
   const [editing, setEditing] = useState<BusinessCost | null | undefined>(undefined);
   const [deleting, setDeleting] = useState<Deleting | null>(null);
+  const [deletingJob, setDeletingJob] = useState<DeletingJob | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   useEffect(() => {
@@ -75,6 +96,27 @@ function LedgerJobs({ repository }: { repository: Repository }) {
       return;
     }
     setDeleting({ cost, status: 'failed', message: businessCostDeleteError(result.error) });
+  };
+
+  const changeJob = (job: Job) => {
+    setOpen(null);
+    if (blocked) onBlocked();
+    else onOpenJob(job);
+  };
+
+  const confirmDeleteJob = async () => {
+    if (!deletingJob || deletingJob.status === 'deleting') return;
+    const { job } = deletingJob;
+    setDeletingJob({ job, status: 'deleting' });
+    const result = await repository.deleteJob(job.id);
+    if (result.ok || result.error.kind === 'not-found') {
+      setState((s) => (s.status === 'loaded' ? { ...s, jobs: s.jobs.filter((j) => j.id !== job.id) } : s));
+      setDeletingJob(null);
+      setNotice(result.ok ? `Deleted Job: ${job.name}` : jobDeleteErrorText(result.error));
+      if (result.ok && job.quoteId) onJobDeleted();
+      return;
+    }
+    setDeletingJob({ job, status: 'failed', message: jobDeleteErrorText(result.error) });
   };
 
   const empty = state.status === 'loaded' && state.jobs.length === 0 && state.costs.length === 0;
@@ -162,7 +204,10 @@ function LedgerJobs({ repository }: { repository: Repository }) {
                       <button
                         type="button"
                         className="ledger-job-open"
-                        onClick={() => setOpen(job)}
+                        onClick={() => {
+                          setNotice(null);
+                          setOpen(job);
+                        }}
                         aria-label={`${job.name}: see the breakdown`}
                       >
                         <span className="ledger-job-main">
@@ -182,10 +227,18 @@ function LedgerJobs({ repository }: { repository: Repository }) {
               </ul>
             </section>
           ))}
-          <p className="upcoming-hint">Tap a Job to see its full breakdown, or a Business Cost to change it.</p>
+          <p className="upcoming-hint">Tap a Job to see its full breakdown, change it or delete it. Tap a Business Cost to change it.</p>
         </>
       )}
-      <JobDetails job={open} onClose={() => setOpen(null)} />
+      <JobDetails
+        job={open}
+        onClose={() => setOpen(null)}
+        onChange={changeJob}
+        onDelete={(job) => {
+          setOpen(null);
+          setDeletingJob({ job, status: 'asking' });
+        }}
+      />
       {editing !== undefined && (
         <BusinessCostSheet
           key={editing?.id ?? 'new'}
@@ -212,6 +265,24 @@ function LedgerJobs({ repository }: { repository: Repository }) {
         <p className="quote-sheet-text">{deleting && COPY.deleteText(deleting.cost.name)}</p>
         {deleting?.status === 'failed' && <p className="quote-sheet-problem" role="alert">{deleting.message}</p>}
       </ConfirmSheet>
+      {deletingJob && (() => {
+        const question = jobDeleteQuestion(deletingJob.job.name, deletingJob.job.quoteId !== null);
+        return (
+          <ConfirmSheet
+            open
+            className="job-delete-sheet"
+            title={question.title}
+            cancelLabel={question.keep}
+            confirmLabel={deletingJob.status === 'deleting' ? 'Deleting…' : question.confirm}
+            busy={deletingJob.status === 'deleting'}
+            onCancel={() => setDeletingJob(null)}
+            onConfirm={confirmDeleteJob}
+          >
+            <p className="quote-sheet-text">{question.text}</p>
+            {deletingJob.status === 'failed' && <p className="quote-sheet-problem" role="alert">{deletingJob.message}</p>}
+          </ConfirmSheet>
+        );
+      })()}
     </section>
   );
 }

@@ -13,10 +13,11 @@ import { clearState, defaultState, loadState, saveState } from '../lib/persisten
 import type { Quotes } from '../hooks/useQuotes';
 import SaveSheet from './SaveSheet';
 import { QUOTE_EDIT_COPY, QUOTE_SAVE_COPY, quoteEditBanner } from '../lib/quotes';
-import { JOB_ENTRY_BANNER, JOB_SAVE_COPY, jobFromQuoteBanner, localToday } from '../lib/jobs';
+import { JOB_EDIT_COPY, JOB_ENTRY_BANNER, JOB_SAVE_COPY, jobEditBanner, jobFromQuoteBanner, localToday } from '../lib/jobs';
 import { clearJobSource, saveJobSource } from '../lib/job-source';
 import { clearJobEntryBefore, loadJobEntryBefore, saveJobEntryBefore } from '../lib/job-entry';
 import { clearQuoteEdit, loadQuoteEdit, saveQuoteEdit, type QuoteRef } from '../lib/quote-edit';
+import { clearJobEdit, loadJobEdit, saveJobEdit, type JobRef } from '../lib/job-edit';
 
 /**
  * How long typing has to pause before the calculation is written to storage.
@@ -49,6 +50,10 @@ export type CustomRevenueItem = LineItem;
  * its numbers replace the ones on screen, which are kept (src/lib/quote-edit.ts)
  * and put back when Cancel or Save changes ends editing. Save changes updates
  * that Quote rather than saving a new one.
+ *
+ * A Job opened from the Ledger (`jobEdit`, issue #19) is the same again, kept
+ * in src/lib/job-edit.ts: its numbers and Mode come back, and Save changes
+ * corrects that Job, never logging a second one.
  */
 interface CalculatorProps {
   quotes: Quotes | null;
@@ -59,6 +64,9 @@ interface CalculatorProps {
   /** The Quote open from Upcoming (issue #27), or null. Never set together with jobEntry. */
   quoteEdit: QuoteRef | null;
   onLeaveQuoteEdit: () => void;
+  /** The Job open from the Ledger (issue #19), or null. Never set with another task. */
+  jobEdit: JobRef | null;
+  onLeaveJobEdit: () => void;
   /** How the App loads a Quote's numbers: from the tap, not from an effect. */
   ref?: Ref<CalculatorHandle>;
 }
@@ -68,9 +76,21 @@ export interface CalculatorHandle {
   openQuote(quote: QuoteRef, inputs: CalculationInputs): void;
   /** Starts Job entry from a Quote: keeps the numbers on screen, then loads the Quote's (issue #29). */
   startJobFrom(quote: QuoteRef, inputs: CalculationInputs): void;
+  /** Keeps the numbers on screen, then shows the Job's, in its own Mode (issue #19). */
+  openJob(job: JobRef, inputs: CalculationInputs): void;
 }
 
-function Calculator({ quotes, jobEntry, onLeaveJobEntry, jobSource, quoteEdit, onLeaveQuoteEdit, ref }: CalculatorProps) {
+function Calculator({
+  quotes,
+  jobEntry,
+  onLeaveJobEntry,
+  jobSource,
+  quoteEdit,
+  onLeaveQuoteEdit,
+  jobEdit,
+  onLeaveJobEdit,
+  ref,
+}: CalculatorProps) {
   const appCardRef = useRef<HTMLDivElement>(null);
 
   // Fixed currency symbol (Philippine Peso only)
@@ -323,6 +343,8 @@ function Calculator({ quotes, jobEntry, onLeaveJobEntry, jobSource, quoteEdit, o
   // numbers on screen (from autosave) are already the edited ones.
   const [storedEdit] = useState(loadQuoteEdit);
   const beforeQuoteEdit = useRef<CalculationInputs | null>(storedEdit?.before ?? null);
+  const [storedJobEdit] = useState(loadJobEdit);
+  const beforeJobEdit = useRef<CalculationInputs | null>(storedJobEdit?.before ?? null);
   useImperativeHandle(ref, () => ({
     openQuote(quote: QuoteRef, quoteInputs: CalculationInputs) {
       // Only the first open keeps a copy: the App never opens a second Quote
@@ -338,9 +360,18 @@ function Calculator({ quotes, jobEntry, onLeaveJobEntry, jobSource, quoteEdit, o
       saveJobSource(quote);
       applyInputs(quoteInputs);
     },
+    openJob(job: JobRef, jobInputs: CalculationInputs) {
+      beforeJobEdit.current ??= latestInputs.current;
+      saveJobEdit({ job, before: beforeJobEdit.current });
+      applyInputs(jobInputs);
+    },
   }));
 
-  const editBanner = quoteEdit ? quoteEditBanner(quoteEdit.name, quoteEdit.eventDate) : null;
+  const editBanner = quoteEdit
+    ? quoteEditBanner(quoteEdit.name, quoteEdit.eventDate)
+    : jobEdit
+      ? jobEditBanner(jobEdit.name, jobEdit.jobDate)
+      : null;
   const jobBanner = jobSource ? jobFromQuoteBanner(jobSource.name, jobSource.eventDate) : JOB_ENTRY_BANNER;
 
   /** Ends Quote editing, by Cancel or saved changes, and brings back the earlier numbers. */
@@ -354,6 +385,21 @@ function Calculator({ quotes, jobEntry, onLeaveJobEntry, jobSource, quoteEdit, o
     }
     onLeaveQuoteEdit();
   };
+
+  /** Ends Job editing, by Cancel or saved changes, and brings back the earlier numbers. */
+  const leaveJobEdit = () => {
+    const before = beforeJobEdit.current;
+    beforeJobEdit.current = null;
+    clearJobEdit();
+    if (before) {
+      applyInputs(before);
+      saveState(before);
+    }
+    onLeaveJobEdit();
+  };
+
+  /** A record of what happened (a Job being logged or corrected), not a prediction. */
+  const recordingJob = quotes !== null && (jobEntry || jobEdit !== null);
 
   useEffect(() => {
     const flush = () => {
@@ -1121,13 +1167,17 @@ ${miscText}
         </section>
       )}
 
-      {quotes && quoteEdit && editBanner && (
+      {quotes && (quoteEdit || jobEdit) && editBanner && (
         <section className="quote-edit-banner" aria-labelledby="quote-edit-title">
           <div className="quote-edit-text">
             <h2 id="quote-edit-title" className="quote-edit-title">{editBanner.title}</h2>
             <p>{editBanner.text}</p>
           </div>
-          <button type="button" className="form-btn-cancel quote-edit-cancel" onClick={leaveQuoteEdit}>
+          <button
+            type="button"
+            className={`form-btn-cancel ${jobEdit ? 'job-edit-cancel' : 'quote-edit-cancel'}`}
+            onClick={jobEdit ? leaveJobEdit : leaveQuoteEdit}
+          >
             {editBanner.cancel}
           </button>
         </section>
@@ -1160,12 +1210,12 @@ ${miscText}
 
       {/* Top Prominent Profit Dashboard Card */}
       <section className="dashboard-card">
-        <span className="profit-main-label">⭐ {quotes && jobEntry ? 'NET PROFIT' : 'ESTIMATED NET PROFIT'} ⭐</span>
+        <span className="profit-main-label">⭐ {recordingJob ? 'NET PROFIT' : 'ESTIMATED NET PROFIT'} ⭐</span>
         <h1 className={`profit-main-value ${getProfitClass(currentNetProfit)}`}>
           {formatVal(currentNetProfit)}
         </h1>
         {/* Break-even is a prediction, so a record of what happened has none. */}
-        {activeTab === 'retail' && !(quotes && jobEntry) && (
+        {activeTab === 'retail' && !recordingJob && (
           <div className="breakeven-tag">
             🎯 Break-even: {breakEvenCopies} copies sold
           </div>
@@ -1596,7 +1646,27 @@ ${miscText}
             }}
           />
         )}
-        {quotes && !jobEntry && !quoteEdit && (
+        {quotes && jobEdit && (
+          <SaveSheet
+            key={`job-edit-${jobEdit.id}`}
+            sheet="job-edit"
+            quotes={quotes}
+            copy={JOB_EDIT_COPY}
+            triggerClassName="save-job-changes-btn"
+            inputs={inputs}
+            figures={result}
+            formatMoney={formatVal}
+            initialName={jobEdit.name}
+            initialDate={() => jobEdit.jobDate}
+            save={({ name, date }) =>
+              quotes.repository.updateJob(jobEdit.id, { name, jobDate: date, inputs, figures: result })}
+            onSaved={(name) => {
+              leaveJobEdit();
+              triggerToast(JOB_EDIT_COPY.saved(name));
+            }}
+          />
+        )}
+        {quotes && !jobEntry && !quoteEdit && !jobEdit && (
           <SaveSheet
             key="quote"
             sheet="quote"

@@ -104,5 +104,6 @@ describe('Quote editing copy', () => {
   it('explains what is in the way of opening a Quote', () => {
     expect(busyText({ kind: 'job' })).toMatch(/logging a Job/);
     expect(busyText({ kind: 'quote', name: 'Reyes debut' })).toMatch(/Reyes debut/);
+    expect(busyText({ kind: 'job-edit', name: 'Cruz wedding' })).toMatch(/changing the Job “Cruz wedding”/);
   });
 });

@@ -3,8 +3,9 @@ import { useRoute } from './hooks/useRoute';
 import { loadJobEntryBefore } from './lib/job-entry';
 import { loadJobSource } from './lib/job-source';
 import { loadQuoteEdit, type QuoteRef } from './lib/quote-edit';
+import { loadJobEdit, type JobRef } from './lib/job-edit';
 import type { CalculatorTask } from './lib/quotes';
-import type { Quote } from './lib/repository';
+import type { Job, Quote } from './lib/repository';
 import { useAuth } from './hooks/useAuth';
 import { useQuotes } from './hooks/useQuotes';
 import Calculator, { type CalculatorHandle } from './components/Calculator';
@@ -28,9 +29,9 @@ import BottomNav from './components/BottomNav';
  * Quotes (src/hooks/useQuotes.ts) are derived from that same auth state and
  * are null whenever they can't work, which hides every piece of Quote UI.
  *
- * Two Calculator tasks live here too, at most one at a time: Job entry
- * (issue #28, "Log a Job" on the Ledger) and editing a Quote opened from
- * Upcoming (issue #27). The Calculator keeps and restores its own numbers
+ * Three Calculator tasks live here too, at most one at a time: Job entry
+ * (issue #28, "Log a Job" on the Ledger), editing a Quote opened from
+ * Upcoming (issue #27) and correcting a Job opened from the Ledger (issue #19). The Calculator keeps and restores its own numbers
  * around either. Both resume after a reload, from sessionStorage. Job entry
  * may start from a Quote in Upcoming (issue #29): `jobSource` names it, and
  * the saved Job is linked to it.
@@ -44,15 +45,18 @@ function App() {
   const [jobEntry, setJobEntry] = useState(() => loadJobEntryBefore() !== null);
   const [jobSource, setJobSource] = useState<QuoteRef | null>(() => (jobEntry ? loadJobSource() : null));
   const [quoteEdit, setQuoteEdit] = useState<QuoteRef | null>(() => loadQuoteEdit()?.quote ?? null);
+  const [jobEdit, setJobEdit] = useState<JobRef | null>(() => loadJobEdit()?.job ?? null);
 
   const task: CalculatorTask | null = jobEntry
     ? { kind: 'job' }
     : quoteEdit
       ? { kind: 'quote', name: quoteEdit.name }
-      : null;
+      : jobEdit
+        ? { kind: 'job-edit', name: jobEdit.name }
+        : null;
 
   const logJob = () => {
-    if (quoteEdit) return;
+    if (quoteEdit || jobEdit) return;
     setJobEntry(true);
     navigate('calculator');
   };
@@ -74,6 +78,14 @@ function App() {
     navigate('calculator');
   };
 
+  const openJob = (job: Job) => {
+    if (task) return;
+    const ref: JobRef = { id: job.id, name: job.name, jobDate: job.jobDate };
+    calculator.current?.openJob(ref, job.inputs);
+    setJobEdit(ref);
+    navigate('calculator');
+  };
+
   return (
     <div className="app-shell">
       <main className="route-content">
@@ -89,6 +101,8 @@ function App() {
             jobSource={jobSource}
             quoteEdit={quoteEdit}
             onLeaveQuoteEdit={() => setQuoteEdit(null)}
+            jobEdit={jobEdit}
+            onLeaveJobEdit={() => setJobEdit(null)}
           />
         </div>
         {route === 'ledger' && (
@@ -99,6 +113,7 @@ function App() {
               onLogJob={logJob}
               onOpenQuote={openQuote}
               onLogJobFromQuote={logJobFromQuote}
+              onOpenJob={openJob}
               onGoToCalculator={() => navigate('calculator')}
             />
           </div>
