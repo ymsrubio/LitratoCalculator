@@ -1523,6 +1523,34 @@ body.is-exporting-active .trash-btn,
   font-weight: 700;
 }
 
+/* Log as Job on each Upcoming Quote (issue #29): a full-width strip under
+   the row, so the row and its bin keep their size at 320px. */
+.upcoming-item {
+  flex-wrap: wrap;
+}
+
+.upcoming-item-log {
+  order: 3;
+  flex: 1 0 100%;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  background: var(--surface-card);
+  border: 1.5px solid var(--brand-deep);
+  border-radius: 10px;
+  color: var(--brand-deep);
+  font-family: var(--font-sans);
+  font-size: var(--text-sm);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.upcoming-item-log:active {
+  background: var(--surface);
+}
+
 /* Business Costs on the Ledger (issue #30). A Business Cost must never be
    taken for a Job or a Job's expenses, so its row is flat on the page tint
    with a dashed border, a receipt icon and the words "Business Cost", and

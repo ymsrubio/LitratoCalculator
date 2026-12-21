@@ -37,8 +37,9 @@ export interface Quote extends QuoteDraft {
 
 /**
  * What the Calculator hands over to log a Job: what actually happened
- * (CONTEXT.md § Job). A Job logged this way has no Quote (issue #28); the link
- * to a Quote is issue #29.
+ * (CONTEXT.md § Job). A Job may come from one of the Account's Quotes
+ * (issue #29), which then no longer changes; one logged on its own has none
+ * (issue #28).
  */
 export interface JobDraft {
   name: string;
@@ -47,11 +48,14 @@ export interface JobDraft {
   inputs: CalculationInputs;
   /** Stored as computed, so a later formula change never rewrites history. */
   figures: CalculationResult;
+  /** The Quote this Job was logged from. Set once, when the Job is saved. */
+  quoteId?: string | null;
 }
 
 export interface Job extends JobDraft {
   id: string;
   createdAt: string;
+  quoteId: string | null;
 }
 
 /**
@@ -86,6 +90,8 @@ export interface Repository {
   saveQuote(draft: QuoteDraft): Promise<Result<Quote>>;
   /** Every Quote of the signed-in Account, latest event date first. */
   listQuotes(): Promise<Result<Quote[]>>;
+  /** The Quotes that have not become a Job yet, latest event date first. */
+  listUpcomingQuotes(): Promise<Result<Quote[]>>;
   /**
    * Saves new figures over an existing Quote. `not-found` when it was deleted
    * meanwhile or isn't this Account's, so an edit can never create a Quote.
@@ -248,9 +254,17 @@ function parseQuote(row: unknown): Quote | null {
 
 function parseJob(row: unknown): Job | null {
   const stored = parseStored(row, 'job_date');
-  if (!stored) return null;
+  if (!stored || !isRecord(row)) return null;
+  const quoteId = row.quote_id ?? null;
+  if (quoteId !== null && (typeof quoteId !== 'string' || quoteId === '')) return null;
   const { date, ...rest } = stored;
-  return { ...rest, jobDate: date };
+  return { ...rest, jobDate: date, quoteId };
+}
+
+/** The Quote ids that Jobs were logged from; rows that aren't one are skipped. */
+function parseQuoteLinks(body: unknown): string[] | null {
+  if (!Array.isArray(body)) return null;
+  return body.flatMap((row) => (isRecord(row) && typeof row.quote_id === 'string' && row.quote_id !== '' ? [row.quote_id] : []));
 }
 
 /** Validates one Business Cost row; null when it is not one. */
@@ -323,6 +337,8 @@ const quoteRow = (draft: QuoteDraft) => ({
 const jobRow = (draft: JobDraft) => ({
   ...calculationColumns(draft.name, draft.inputs, draft.figures),
   job_date: draft.jobDate,
+  // Only a Job from a Quote names one, so a Job on its own sends no link.
+  ...(draft.quoteId ? { quote_id: draft.quoteId } : {}),
 });
 
 const businessCostRow = (draft: BusinessCostDraft) => ({
@@ -380,10 +396,24 @@ export function createRepository(deps: RepositoryDeps): Repository {
       : { ok: true, value };
   }
 
+  const listQuotes = () =>
+    request('GET', '/quotes?select=*&order=event_date.desc,created_at.desc', undefined, parseList(parseQuote));
+
   return {
     saveQuote: (draft) => request('POST', '/quotes', quoteRow(draft), parseSaved(parseQuote)),
-    listQuotes: () =>
-      request('GET', '/quotes?select=*&order=event_date.desc,created_at.desc', undefined, parseList(parseQuote)),
+    listQuotes,
+    // Two plain reads, joined here, rather than an embedded PostgREST query,
+    // so nothing depends on how the Data API resolves the jobs → quotes link.
+    listUpcomingQuotes: async () => {
+      const [quotes, links] = await Promise.all([
+        listQuotes(),
+        request('GET', '/jobs?select=quote_id&quote_id=not.is.null', undefined, parseQuoteLinks),
+      ]);
+      if (!quotes.ok) return quotes;
+      if (!links.ok) return links;
+      const logged = new Set(links.value);
+      return { ok: true, value: quotes.value.filter((quote) => !logged.has(quote.id)) };
+    },
     updateQuote: (id, draft) => request('PATCH', `/quotes?${byId(id)}`, quoteRow(draft), parseTouched(parseQuote)),
     deleteQuote: (id) => request('DELETE', `/quotes?${byId(id)}&select=id`, undefined, deletedId(id)),
     saveJob: (draft) => request('POST', '/jobs', jobRow(draft), parseSaved(parseJob)),
