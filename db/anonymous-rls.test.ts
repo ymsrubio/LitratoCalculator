@@ -1,7 +1,7 @@
 /**
- * A Data API request with no JWT runs as `anonymous`. Neither table may be
+ * A Data API request with no JWT runs as `anonymous`. No table may be
  * readable or writable by it at all, not merely filtered to nothing by RLS
- * (0002_jobs.sql revokes it explicitly). The harness grants `anonymous`
+ * (0002_jobs.sql and 0004_business_costs.sql revoke it explicitly). The harness grants `anonymous`
  * everything by default first, so these fail if the revoke is removed.
  */
 import type { PGlite, Transaction } from '@electric-sql/pglite';
@@ -9,8 +9,9 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { ALICE, as, asAnonymous, calculationRow, migratedDb } from './rls-harness.ts';
 
 const TABLES = [
-  { table: 'quotes', dateColumn: 'event_date' },
-  { table: 'jobs', dateColumn: 'job_date' },
+  { table: 'quotes', row: calculationRow('event_date') },
+  { table: 'jobs', row: calculationRow('job_date') },
+  { table: 'business_costs', row: { amount: 2500, paid_on: '2027-03-14' } },
 ];
 
 let db: PGlite;
@@ -23,12 +24,12 @@ function insert(tx: Transaction, table: string, row: Record<string, unknown>) {
 
 beforeAll(async () => {
   db = await migratedDb();
-  for (const { table, dateColumn } of TABLES) {
-    await as(db, ALICE, (tx) => insert(tx, table, { name: 'Cruz wedding', ...calculationRow(dateColumn) }));
+  for (const { table, row } of TABLES) {
+    await as(db, ALICE, (tx) => insert(tx, table, { name: 'Cruz wedding', ...row }));
   }
 });
 
-describe.each(TABLES)('anonymous access to $table', ({ table, dateColumn }) => {
+describe.each(TABLES)('anonymous access to $table', ({ table, row: columns }) => {
   it('cannot read', async () => {
     await expect(asAnonymous(db, (tx) => tx.query(`select * from public.${table}`))).rejects.toThrow(
       /permission denied/,
@@ -36,7 +37,7 @@ describe.each(TABLES)('anonymous access to $table', ({ table, dateColumn }) => {
   });
 
   it('cannot insert, even naming an owner', async () => {
-    const row = { name: 'Planted', user_id: ALICE, ...calculationRow(dateColumn) };
+    const row = { name: 'Planted', user_id: ALICE, ...columns };
     await expect(asAnonymous(db, (tx) => insert(tx, table, row))).rejects.toThrow(/permission denied/);
   });
 

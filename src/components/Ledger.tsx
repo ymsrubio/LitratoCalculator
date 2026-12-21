@@ -20,9 +20,11 @@ interface LedgerProps {
 
 /**
  * The Ledger (CONTEXT.md § Ledger): the chronological history of a user's
- * Jobs and Business Costs, with profit totalled by month. Signed in, the Jobs
- * section below Upcoming lists Jobs by month with each month's profit
- * (issue #18); otherwise this explains what will appear here.
+ * Jobs and Business Costs, with profit totalled by month. Signed in, the
+ * section below Upcoming lists Jobs (issue #18) and Business Costs (issue #30)
+ * by month, each month's profit being its Jobs' net profit minus its Business
+ * Costs, and Business Costs are added, changed and deleted there; otherwise
+ * this explains what will appear here.
  *
  * Signed in, the Upcoming section lists the Account's Quotes (issue #17).
  * "Log a Job" opens the Calculator in Job-entry state (issue #28); signed out,
@@ -77,14 +79,7 @@ function Ledger({ quotes, task, onLogJob, onOpenQuote, onLogJobFromQuote, onGoTo
         </ConfirmSheet>
       )}
       {quotes?.access === 'signed-in' ? (
-        <>
-          <LedgerJobs repository={quotes.repository} />
-          <p className="placeholder-body placeholder-note">
-            Business Costs, like equipment, repairs and supplies, are coming in
-            a future update. The Ledger will take them away from each month's
-            profit.
-          </p>
-        </>
+        <LedgerJobs repository={quotes.repository} />
       ) : (
         <>
           <div className="placeholder-art" aria-hidden="true">
