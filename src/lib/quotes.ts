@@ -110,7 +110,8 @@ export function deleteErrorText(error: RepositoryError): string {
     case 'unreachable':
       return "Couldn't reach the server, so the Quote was not deleted. Check your connection and try again.";
     case 'not-found':
-      return 'This Quote was already deleted, perhaps on another phone.';
+      // RLS makes a Quote frozen by its Job (#29) look the same as a missing one.
+      return 'This Quote was already deleted or logged as a Job on another phone.';
     default:
       return 'Something went wrong and the Quote was not deleted. Please try again.';
   }

@@ -97,6 +97,8 @@ describe('Quote editing copy', () => {
       expect(deleteErrorText(error)).not.toMatch(/\d{3}/);
     }
     expect(deleteErrorText({ kind: 'not-found' })).toMatch(/already deleted/);
+    // A Quote logged as a Job on another phone looks missing too (RLS), and isn't deleted.
+    expect(deleteErrorText({ kind: 'not-found' })).toMatch(/deleted or logged as a Job on another phone/);
   });
 
   it('explains what is in the way of opening a Quote', () => {

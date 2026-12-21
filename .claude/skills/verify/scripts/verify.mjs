@@ -1094,7 +1094,7 @@ const JOURNEYS = {
     await toJobs();
     await page.waitUntil(`!!document.querySelector('.ledger-empty')`, { label: 'empty state' });
     const empty = await jobsText();
-    j.check(/No Jobs yet/.test(empty) && /Log a Job/.test(empty) && !/couldn't|wrong|connection/i.test(empty), 'no Jobs: explains what will appear and how to log one', empty);
+    j.check(/No Jobs or Business Costs yet/.test(empty) && /Log a Job/.test(empty) && /Add a Business Cost/.test(empty) && !/couldn't|wrong|connection/i.test(empty), 'nothing yet: explains how to log a Job and add a Business Cost', empty);
     await j.shot('ledger-empty');
 
     // 4. Jobs in two months, mixed Modes, one a loss.
@@ -1126,7 +1126,7 @@ const JOURNEYS = {
     const row = (name) => page.eval(`(() => { const li = [...document.querySelectorAll('.ledger-job')].find((e) => e.querySelector('.ledger-job-name').textContent.trim() === ${JSON.stringify(name)}); return { text: li.innerText, loss: li.classList.contains('is-loss-row'), profitClass: li.querySelector('.ledger-job-profit').className, color: getComputedStyle(li.querySelector('.ledger-job-profit')).color }; })()`);
     const loss = await row('Mall weekend');
     const win = await row('Santos wedding');
-    j.check(/Sun, Dec 6/.test(loss.text) && /Retail Booth/.test(loss.text) && /₱-1,250/.test(loss.text), 'a row shows name, date, Mode and net profit', loss.text);
+    j.check(/Sun, Dec 6/.test(loss.text) && /Retail Booth/.test(loss.text) && /−₱1,250/.test(loss.text), 'a row shows name, date, Mode and net profit', loss.text);
     j.check(loss.loss && /is-loss/.test(loss.profitClass) && /Loss/.test(loss.text), 'a loss row is marked as a loss, in words and style', loss);
     j.check(!win.loss && /is-profit/.test(win.profitClass) && loss.color !== win.color, 'a loss looks different from a profit (--loss vs --profit)', [loss.color, win.color]);
     await j.shot('ledger-months');
@@ -1137,7 +1137,7 @@ const JOURNEYS = {
     const details = await page.eval(`document.querySelector('dialog.job-details-sheet[open]').innerText`);
     for (const [label, re] of [
       ['name and Mode', /Mall weekend[\s\S]*Retail Booth/],
-      ['net profit', /Net profit\s*₱-1,250/],
+      ['net profit', /Net profit\s*−₱1,250/],
       ['photo sales with copies and price', /Photo sales\s*60 copies × ₱150\s*₱9,000/],
       ['space rental', /Space rental\s*₱3,500/],
       ['staff with headcount and pay', /Staff\s*2 people × ₱500\s*₱1,000/],
@@ -1162,7 +1162,7 @@ const JOURNEYS = {
       await nav('Ledger');
       await page.waitUntil(`/needs an internet connection/.test(document.querySelector('.ledger-jobs [role=alert]')?.textContent ?? '')`, { label: 'offline message' });
       const offline = await jobsText();
-      j.check(!/No Jobs yet/.test(offline) && !/Santos wedding/.test(offline), 'offline: says it needs a connection, with no empty-looking list', offline);
+      j.check(!/No Jobs or Business Costs yet/.test(offline) && !/Santos wedding/.test(offline), 'offline: says it needs a connection, with no empty-looking list', offline);
       await j.shot('ledger-offline');
     } finally {
       await page.send('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
@@ -1279,7 +1279,7 @@ const JOURNEYS = {
     await sheetOpen(false);
     listed = await months();
     j.eq(listed.map((m) => m.name), ['December 2026', 'November 2026', 'October 2026'], 'a month with only a Business Cost appears');
-    j.check(listed[2].total === 'Profit ₱-899' && listed[2].loss, 'October, with no Jobs, shows a loss of ₱899', listed[2]);
+    j.check(listed[2].total === 'Profit −₱899' && listed[2].loss, 'October, with no Jobs, shows a loss of ₱899', listed[2]);
 
     // 7. Change one: the sheet starts from it, and the total follows.
     await openCost('Printer repair');

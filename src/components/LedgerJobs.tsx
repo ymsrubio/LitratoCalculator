@@ -102,12 +102,14 @@ function LedgerJobs({ repository }: { repository: Repository }) {
       ) : empty ? (
         <div className="ledger-empty">
           <p className="upcoming-note">
-            <strong>No Jobs yet.</strong> After an event, tap Log a Job above and
-            enter what really happened: what you earned and what you spent.
+            <strong>No Jobs or Business Costs yet.</strong> After an event, tap Log a
+            Job above and enter what really happened: what you earned and what you
+            spent. When you pay for the business itself, like equipment or repairs,
+            tap Add a Business Cost.
           </p>
           <p className="upcoming-note">
-            Each Job appears here, newest first, and every month shows how much
-            profit you made in total.
+            They appear here, newest first, and every month shows how much profit
+            you made after Business Costs.
           </p>
         </div>
       ) : (

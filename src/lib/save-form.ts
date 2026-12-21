@@ -57,7 +57,10 @@ export function saveErrorText(error: RepositoryError, noun: string): string {
       }
       return `Something went wrong and the ${noun} was not saved. Please try again.`;
     case 'not-found':
-      return `This ${noun} isn't there any more, so the changes were not saved. It may have been deleted on another phone.`;
+      // A Quote logged as a Job is frozen (#29), and RLS makes it look missing.
+      return noun === 'Quote'
+        ? "This Quote can't be changed any more, so the changes were not saved. It may have been deleted or logged as a Job on another phone."
+        : `This ${noun} isn't there any more, so the changes were not saved. It may have been deleted on another phone.`;
     default:
       return `Something went wrong and the ${noun} was not saved. Please try again.`;
   }

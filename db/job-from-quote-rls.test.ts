@@ -172,3 +172,40 @@ it('pins the link and freeze policies, for signed-in requests only', async () =>
   expect(byName.quotes_not_logged_delete).toMatchObject({ cmd: 'DELETE' });
   expect(byName.quotes_not_logged_delete.qual).toMatch(notLogged);
 });
+
+describe('correcting or deleting a Job from a Quote (issue #19)', () => {
+  let alicesJob: string;
+
+  beforeEach(async () => {
+    await as(db, ALICE, (tx) => logJob(tx, alicesQuote));
+    alicesJob = (await db.query<{ id: string }>('select id from public.jobs')).rows[0].id;
+  });
+
+  const jobRow = async () =>
+    (await db.query<{ name: string; mode: string; net_profit: string; quote_id: string }>(
+      'select name, mode, net_profit, quote_id from public.jobs where id = $1',
+      [alicesJob],
+    )).rows[0];
+
+  it('lets the owner rewrite every column the app sends, in another Mode, keeping the link and the Quote', async () => {
+    // The same columns as `updateJob` in src/lib/repository.ts.
+    const changes = { name: 'Cruz wedding (fixed)', ...calculationRow('job_date', 'retail'), net_profit: 9000 };
+    const cols = Object.keys(changes);
+    const sql = `update public.jobs set ${cols.map((c, i) => `${c} = $${i + 1}`).join(', ')} where id = $${cols.length + 1}`;
+    expect(await affected(ALICE, sql, [...Object.values(changes), alicesJob])).toBe(1);
+    expect(await jobRow()).toEqual({ name: 'Cruz wedding (fixed)', mode: 'retail', net_profit: '9000', quote_id: alicesQuote });
+    expect(await quoteRow(alicesQuote)).toEqual({ name: 'Cruz wedding', net_profit: '10500' });
+  });
+
+  it("does not let another Account correct or delete it", async () => {
+    expect(await affected(BOB, `update public.jobs set net_profit = 1 where id = $1`, [alicesJob])).toBe(0);
+    expect(await affected(BOB, 'delete from public.jobs where id = $1', [alicesJob])).toBe(0);
+    expect(await jobRow()).toMatchObject({ net_profit: '10500', quote_id: alicesQuote });
+  });
+
+  it('returns its Quote, unchanged, to being a Quote with no Job when deleted', async () => {
+    expect(await affected(ALICE, 'delete from public.jobs where id = $1', [alicesJob])).toBe(1);
+    expect(await quoteRow(alicesQuote)).toEqual({ name: 'Cruz wedding', net_profit: '10500' });
+    expect((await db.query('select 1 from public.jobs where quote_id = $1', [alicesQuote])).rows).toHaveLength(0);
+  });
+});

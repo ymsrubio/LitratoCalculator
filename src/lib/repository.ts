@@ -52,6 +52,9 @@ export interface JobDraft {
   quoteId?: string | null;
 }
 
+/** What can change when a Job is corrected: everything but its Quote link. */
+export type JobChanges = Omit<JobDraft, 'quoteId'>;
+
 export interface Job extends JobDraft {
   id: string;
   createdAt: string;
@@ -102,6 +105,14 @@ export interface Repository {
   saveJob(draft: JobDraft): Promise<Result<Job>>;
   /** Every Job of the signed-in Account, latest Job date first. */
   listJobs(): Promise<Result<Job[]>>;
+  /**
+   * Saves corrected figures over an existing Job (issue #19). Never sends the
+   * Quote link, which no request may change. `not-found` when it was deleted
+   * meanwhile or isn't this Account's, so an edit can never create a Job.
+   */
+  updateJob(id: string, draft: JobChanges): Promise<Result<Job>>;
+  /** Deletes one Job; a Quote it came from returns to Upcoming. `not-found` when already gone or not this Account's. */
+  deleteJob(id: string): Promise<Result<{ id: string }>>;
   saveBusinessCost(draft: BusinessCostDraft): Promise<Result<BusinessCost>>;
   /** Every Business Cost of the signed-in Account, latest date paid first. */
   listBusinessCosts(): Promise<Result<BusinessCost[]>>;
@@ -334,9 +345,14 @@ const quoteRow = (draft: QuoteDraft) => ({
   event_date: draft.eventDate,
 });
 
-const jobRow = (draft: JobDraft) => ({
+/** The columns a Job's correction may change: 0003 grants update on exactly these. */
+const jobColumns = (draft: JobChanges) => ({
   ...calculationColumns(draft.name, draft.inputs, draft.figures),
   job_date: draft.jobDate,
+});
+
+const jobRow = (draft: JobDraft) => ({
+  ...jobColumns(draft),
   // Only a Job from a Quote names one, so a Job on its own sends no link.
   ...(draft.quoteId ? { quote_id: draft.quoteId } : {}),
 });
@@ -417,6 +433,8 @@ export function createRepository(deps: RepositoryDeps): Repository {
     updateQuote: (id, draft) => request('PATCH', `/quotes?${byId(id)}`, quoteRow(draft), parseTouched(parseQuote)),
     deleteQuote: (id) => request('DELETE', `/quotes?${byId(id)}&select=id`, undefined, deletedId(id)),
     saveJob: (draft) => request('POST', '/jobs', jobRow(draft), parseSaved(parseJob)),
+    updateJob: (id, draft) => request('PATCH', `/jobs?${byId(id)}`, jobColumns(draft), parseTouched(parseJob)),
+    deleteJob: (id) => request('DELETE', `/jobs?${byId(id)}&select=id`, undefined, deletedId(id)),
     listJobs: () =>
       request('GET', '/jobs?select=*&order=job_date.desc,created_at.desc', undefined, parseList(parseJob)),
     saveBusinessCost: (draft) =>

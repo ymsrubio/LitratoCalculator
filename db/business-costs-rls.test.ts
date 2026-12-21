@@ -78,4 +78,9 @@ describe('business_costs columns', () => {
     id = await insert({ name: 'Repairs', amount: 900, paid_on: '2027-01-31' });
     expect((await stored()).paid_on).toBe('2027-01-31');
   });
+
+  it.each(['2027-02-30', '2027-13-01', 'next week'])('refuses a date paid of %j, which is no calendar date', async (paidOn) => {
+    // Pins the column as a date: as text, these would be stored as typed.
+    await expect(insert({ name: 'Repairs', amount: 900, paid_on: paidOn })).rejects.toThrow(/date|out of range/i);
+  });
 });
