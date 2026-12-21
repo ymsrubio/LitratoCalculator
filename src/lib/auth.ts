@@ -8,6 +8,8 @@
  * and the only config the browser needs is the Auth URL, which is public.
  */
 
+import { parseRoute, routeToHash } from './route';
+
 export type AuthConfig =
   | { kind: 'ready'; url: string }
   | { kind: 'missing' }
@@ -64,11 +66,13 @@ export function toAccount(data: unknown): Account | null {
 }
 
 /**
- * Where Google sends the user back to: the page they were on, minus any
- * query left by an earlier sign-in attempt.
+ * Where Google sends the user back to: the screen they were on, minus any
+ * query left by an earlier sign-in attempt. The screen is always named, so a
+ * first visit at the bare address (no hash yet) still comes back to the
+ * Calculator it was showing (issue #20).
  */
 export function returnUrl(location: Pick<Location, 'origin' | 'pathname' | 'hash'>): string {
-  return `${location.origin}${location.pathname}${location.hash}`;
+  return `${location.origin}${location.pathname}${routeToHash(parseRoute(location.hash))}`;
 }
 
 /**

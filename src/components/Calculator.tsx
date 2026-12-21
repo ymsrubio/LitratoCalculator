@@ -1559,6 +1559,7 @@ ${miscText}
         {quotes && jobEntry && (
           <SaveSheet
             key={`job-${jobSource?.id ?? 'new'}`}
+            sheet="job"
             quotes={quotes}
             copy={JOB_SAVE_COPY}
             triggerClassName="save-job-btn"
@@ -1578,6 +1579,7 @@ ${miscText}
         {quotes && quoteEdit && (
           <SaveSheet
             key={`edit-${quoteEdit.id}`}
+            sheet="quote-edit"
             quotes={quotes}
             copy={QUOTE_EDIT_COPY}
             triggerClassName="save-quote-changes-btn"
@@ -1597,6 +1599,7 @@ ${miscText}
         {quotes && !jobEntry && !quoteEdit && (
           <SaveSheet
             key="quote"
+            sheet="quote"
             quotes={quotes}
             copy={QUOTE_SAVE_COPY}
             triggerClassName="save-quote-btn"

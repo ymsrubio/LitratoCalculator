@@ -23,7 +23,7 @@ That runs every journey. To run some of them:
 node .claude/skills/verify/scripts/verify.mjs --only modes,line-items
 ```
 
-Journey ids: `modes`, `steppers`, `line-items`, `actions`, `navigation`, `account`, `autosave`, `pwa`, `mobile-320`, `quotes`, `jobs`, `edit-quotes`, `ledger`, `job-from-quote`, `provisioning`.
+Journey ids: `modes`, `steppers`, `line-items`, `actions`, `navigation`, `account`, `autosave`, `pwa`, `mobile-320`, `quotes`, `jobs`, `edit-quotes`, `signin-carry`, `ledger`, `job-from-quote`, `provisioning`.
 
 The flags are as follows.
 
@@ -76,7 +76,7 @@ The proof standards are these.
 - Drive the user path. Never call React setters, never write inputs with JavaScript, and never seed localStorage except in the corrupt-storage step that exists to test it.
 - Check the action and the resulting state. Every assertion prints its observed value, so a pass carries its own evidence.
 - Check side effects next to the screen: clipboard contents, the PNG's bytes and height, localStorage after a reload, and the provisioning env file.
-- Stub only at real production boundaries. The OS share sheet (`navigator.share`) is stubbed to capture the file the app hands over. The provisioning wizard's `open` command is shimmed, and its `ENV_FILE` points into the evidence folder. The `account` journey points `VITE_NEON_AUTH_URL` at a closed port so the real SDK fails at the network. The `quotes`, `jobs`, `edit-quotes`, `ledger` and `job-from-quote` journeys run the real app and SDK against `scripts/fake-neon.mjs`, a local stand-in for Neon Auth and the Data API, because a live sign-in needs Yuan's Neon project; RLS is proved against real Postgres by `npm test` instead. Nothing else is stubbed.
+- Stub only at real production boundaries. The OS share sheet (`navigator.share`) is stubbed to capture the file the app hands over. The provisioning wizard's `open` command is shimmed, and its `ENV_FILE` points into the evidence folder. The `account` journey points `VITE_NEON_AUTH_URL` at a closed port so the real SDK fails at the network. The `quotes`, `jobs`, `edit-quotes`, `signin-carry`, `ledger` and `job-from-quote` journeys run the real app and SDK against `scripts/fake-neon.mjs`, a local stand-in for Neon Auth and the Data API, because a live sign-in needs Yuan's Neon project; RLS is proved against real Postgres by `npm test` instead. Nothing else is stubbed.
 - When a journey fails on a real app defect, leave it failing and report it. Never weaken an assertion to get a pass.
 
 ## Cleanup

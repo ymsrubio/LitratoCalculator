@@ -44,7 +44,7 @@ export const QUOTE_SAVE_COPY: SaveCopy = {
   submit: 'Save Quote',
   signInTitle: 'Sign in to save Quotes',
   signInText:
-    "A Quote keeps this calculation for an upcoming event, in your Account, so it's there on any phone you sign in on. Your numbers stay on this phone while you sign in.",
+    "A Quote keeps this calculation for an upcoming event, in your Account, so it's there on any phone you sign in on. Your numbers stay on this phone while you sign in, and you come straight back here to name and save it.",
   saved: (name) => `Saved Quote: ${name}`,
 };
 
@@ -79,7 +79,7 @@ export const QUOTE_EDIT_COPY: SaveCopy = {
   submit: 'Save changes',
   signInTitle: 'Sign in to save your changes',
   signInText:
-    'Your changes stay on this phone while you sign in. Afterwards, tap Save changes again.',
+    'Your changes stay on this phone while you sign in, and you come straight back here to save them.',
   saved: (name) => `Updated Quote: ${name}`,
 };
 

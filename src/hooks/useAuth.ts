@@ -29,9 +29,14 @@ export function useAuth(): Auth {
     config.kind === 'ready' ? { status: 'checking' } : { status: 'unconfigured', reason: config.kind },
   );
 
+  // Read once, when the page loads: the effect below strips the parameter, so
+  // an effect run twice (React's StrictMode does that in development) would
+  // otherwise lose the failure on its second run.
+  const [returnError] = useState(() => takeReturnError(window.location.href));
+
   useEffect(() => {
     if (!client) return;
-    const { failed, cleanHref } = takeReturnError(window.location.href);
+    const { failed, cleanHref } = returnError;
     if (failed) history.replaceState(history.state, '', cleanHref);
     let cancelled = false;
     client.currentAccount().then(
@@ -48,7 +53,7 @@ export function useAuth(): Auth {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [returnError]);
 
   const signIn = () => {
     if (!client || state.status !== 'signed-out') return;

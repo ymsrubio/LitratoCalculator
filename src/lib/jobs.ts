@@ -24,7 +24,7 @@ export const JOB_SAVE_COPY: SaveCopy = {
   submit: 'Save Job',
   signInTitle: 'Sign in to log Jobs',
   signInText:
-    "A Job is kept in your Account's Ledger, so it's there on any phone you sign in on. Your numbers stay on this phone while you sign in.",
+    "A Job is kept in your Account's Ledger, so it's there on any phone you sign in on. Your numbers stay on this phone while you sign in, and you come straight back here to name and save it.",
   saved: (name) => `Logged Job: ${name}`,
 };
 

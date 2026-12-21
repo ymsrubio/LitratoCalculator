@@ -11,6 +11,7 @@ Signed in, each Quote in the Ledger's `Upcoming` has a `Log as Job` strip. It op
 - `log-frozen`: the logged Quote leaves Upcoming, the Job shows in the Ledger, and a PATCH of the Quote touches no rows.
 - `log-reload`: after a reload in Job entry, the banner still names the Quote and the save still sends its `quote_id`.
 - `log-twice`: if another phone logged the same Quote first, the save is refused (409) with "That Quote has already been logged as a Job".
+- `log-signin`: signed out mid-way, Save Job offers sign-in; back from the Google round trip (issue #20's resume), the Job form reopens with the corrected figures, the Quote's name and date, and the save still sends its `quote_id`.
 - `log-320`: Upcoming with the `Log as Job` strips fits 320px.
 
 ## How to get to it (user POV)

@@ -60,6 +60,16 @@ describe('returnUrl', () => {
     expect(returnUrl({ origin: 'https://litrato-calculator.vercel.app', pathname: '/', hash: '#/account' }))
       .toBe('https://litrato-calculator.vercel.app/#/account');
   });
+
+  it('names the Calculator when the address has no screen yet', () => {
+    expect(returnUrl({ origin: 'https://litrato-calculator.vercel.app', pathname: '/', hash: '' }))
+      .toBe('https://litrato-calculator.vercel.app/#/calculator');
+  });
+
+  it('never carries anything but a known screen back', () => {
+    expect(returnUrl({ origin: 'https://litrato-calculator.vercel.app', pathname: '/', hash: '#/elsewhere?x=1' }))
+      .toBe('https://litrato-calculator.vercel.app/#/calculator');
+  });
 });
 
 describe('takeReturnError', () => {
