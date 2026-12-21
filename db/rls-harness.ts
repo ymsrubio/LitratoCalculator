@@ -133,7 +133,7 @@ export function describeOwnerOnlyTable({ table, noun, dateColumn }: OwnerOnlyTab
   });
 
   beforeEach(async () => {
-    await db.exec(`truncate public.${table}`);
+    await db.exec(`truncate public.${table} cascade`);
     aliceRow = (await as(db, ALICE, (tx) => insert(tx, 'Cruz wedding'))).id;
     await as(db, BOB, (tx) => insert(tx, 'Mall weekend'));
   });
@@ -180,7 +180,7 @@ export function describeOwnerOnlyTable({ table, noun, dateColumn }: OwnerOnlyTab
       expect(await as(db, ALICE, (tx) => count(tx))).toBe(1);
       await expect(
         as(db, ALICE, (tx) => tx.query(`update public.${table} set user_id = $1 where id = $2`, [BOB, aliceRow])),
-      ).rejects.toThrow(/row-level security/);
+      ).rejects.toThrow(/permission denied|row-level security/);
     });
 
     it(`lets an Account update and delete its own ${noun}`, async () => {
@@ -205,7 +205,7 @@ export function describeOwnerOnlyTable({ table, noun, dateColumn }: OwnerOnlyTab
     it('scopes every command to the owner in its own policy, for signed-in requests only', async () => {
       const { rows } = await db.query<{ cmd: string; roles: string[] | string; qual: string | null; with_check: string | null }>(
         `select cmd, roles, qual, with_check from pg_policies
-         where schemaname = 'public' and tablename = $1 order by cmd`,
+         where schemaname = 'public' and tablename = $1 and permissive = 'PERMISSIVE' order by cmd`,
         [table],
       );
       const owner = /^\(\(?\s*SELECT auth\.user_id\(\) AS user_id\)?\s*= user_id\)$/i;

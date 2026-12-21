@@ -36,7 +36,7 @@ describe('editing and removing a Quote by id', () => {
   });
 
   beforeEach(async () => {
-    await db.exec('truncate public.quotes');
+    await db.exec('truncate public.quotes cascade');
     const row = { name: 'Cruz wedding', ...calculationRow('event_date') };
     const cols = Object.keys(row);
     alices = await as(db, ALICE, async (tx) =>
