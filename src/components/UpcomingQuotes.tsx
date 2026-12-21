@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Trash2 } from 'lucide-react';
+import { ClipboardCheck, Trash2 } from 'lucide-react';
 import type { Repository, Quote, RepositoryError } from '../lib/repository';
 import {
   deleteErrorText,
@@ -26,6 +26,8 @@ interface Props {
   repository: Repository;
   /** Opens a Quote in the Calculator to change it (issue #27). */
   onOpen: (quote: Quote) => void;
+  /** Logs what happened at a Quote's event as a Job linked to it (issue #29). */
+  onLogJob: (quote: Quote) => void;
   /**
    * Set while the Calculator already holds a Job or another Quote: opening or
    * deleting then calls `onBlocked` instead, so nothing on screen is replaced.
@@ -36,12 +38,14 @@ interface Props {
 
 /**
  * The Ledger's Upcoming section (issues #17 and #27): the signed-in Account's
- * Quotes, latest event first. Tapping one opens it in the Calculator; the bin
- * deletes it after asking. Loads each time the Ledger opens, so a Quote saved
+ * Quotes that haven't become a Job yet, latest event first. Tapping one opens
+ * it in the Calculator; Log as Job (issue #29) logs what happened as a Job
+ * linked to it, after which it leaves this list; the bin deletes it after
+ * asking. Loads each time the Ledger opens, so a Quote saved
  * or changed a moment ago in the Calculator is already up to date, and a
  * deleted one leaves the list at once.
  */
-function UpcomingQuotes({ repository, onOpen, blocked, onBlocked }: Props) {
+function UpcomingQuotes({ repository, onOpen, onLogJob, blocked, onBlocked }: Props) {
   const [state, setState] = useState<ListState>({ status: 'loading' });
   const [attempt, setAttempt] = useState(0);
   const [deleting, setDeleting] = useState<Deleting | null>(null);
@@ -49,7 +53,7 @@ function UpcomingQuotes({ repository, onOpen, blocked, onBlocked }: Props) {
 
   useEffect(() => {
     let cancelled = false;
-    repository.listQuotes().then((result) => {
+    repository.listUpcomingQuotes().then((result) => {
       if (cancelled) return;
       setState(result.ok ? { status: 'loaded', quotes: result.value } : { status: 'failed', error: result.error });
     });
@@ -127,6 +131,15 @@ function UpcomingQuotes({ repository, onOpen, blocked, onBlocked }: Props) {
                 </button>
                 <button
                   type="button"
+                  className="upcoming-item-log"
+                  onClick={() => (blocked ? onBlocked() : onLogJob(quote))}
+                  aria-label={`Log ${quote.name} as a Job`}
+                >
+                  <ClipboardCheck size={16} />
+                  <span>Log as Job</span>
+                </button>
+                <button
+                  type="button"
                   className="upcoming-item-delete"
                   onClick={() => askToDelete(quote)}
                   aria-label={`Delete ${quote.name}`}
@@ -137,7 +150,7 @@ function UpcomingQuotes({ repository, onOpen, blocked, onBlocked }: Props) {
               </li>
             ))}
           </ul>
-          <p className="upcoming-hint">Tap a Quote to change it.</p>
+          <p className="upcoming-hint">Tap a Quote to change it. After the event, tap Log as Job to record what really happened.</p>
         </>
       )}
 

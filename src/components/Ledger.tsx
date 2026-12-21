@@ -13,6 +13,8 @@ interface LedgerProps {
   task: CalculatorTask | null;
   onLogJob: () => void;
   onOpenQuote: (quote: Quote) => void;
+  /** Starts logging a Job from a Quote in Upcoming (issue #29). */
+  onLogJobFromQuote: (quote: Quote) => void;
   onGoToCalculator: () => void;
 }
 
@@ -30,7 +32,7 @@ interface LedgerProps {
  * explains that instead of replacing it. When Quotes and Jobs can't work here
  * (`quotes` is null), the screen is exactly as it was before accounts.
  */
-function Ledger({ quotes, task, onLogJob, onOpenQuote, onGoToCalculator }: LedgerProps) {
+function Ledger({ quotes, task, onLogJob, onOpenQuote, onLogJobFromQuote, onGoToCalculator }: LedgerProps) {
   const [showBusy, setShowBusy] = useState(false);
   const logJob = () => (task?.kind === 'quote' ? setShowBusy(true) : onLogJob());
 
@@ -53,6 +55,7 @@ function Ledger({ quotes, task, onLogJob, onOpenQuote, onGoToCalculator }: Ledge
         <UpcomingQuotes
           repository={quotes.repository}
           onOpen={onOpenQuote}
+          onLogJob={onLogJobFromQuote}
           blocked={task !== null}
           onBlocked={() => setShowBusy(true)}
         />

@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import { useRoute } from './hooks/useRoute';
 import { loadJobEntryBefore } from './lib/job-entry';
+import { loadJobSource } from './lib/job-source';
 import { loadQuoteEdit, type QuoteRef } from './lib/quote-edit';
 import type { CalculatorTask } from './lib/quotes';
 import type { Quote } from './lib/repository';
@@ -30,7 +31,9 @@ import BottomNav from './components/BottomNav';
  * Two Calculator tasks live here too, at most one at a time: Job entry
  * (issue #28, "Log a Job" on the Ledger) and editing a Quote opened from
  * Upcoming (issue #27). The Calculator keeps and restores its own numbers
- * around either. Both resume after a reload, from sessionStorage.
+ * around either. Both resume after a reload, from sessionStorage. Job entry
+ * may start from a Quote in Upcoming (issue #29): `jobSource` names it, and
+ * the saved Job is linked to it.
  */
 function App() {
   const [route, navigate] = useRoute();
@@ -39,6 +42,7 @@ function App() {
   const calculator = useRef<CalculatorHandle>(null);
   // Resumes after the reload that signing in with Google causes mid Job entry.
   const [jobEntry, setJobEntry] = useState(() => loadJobEntryBefore() !== null);
+  const [jobSource, setJobSource] = useState<QuoteRef | null>(() => (jobEntry ? loadJobSource() : null));
   const [quoteEdit, setQuoteEdit] = useState<QuoteRef | null>(() => loadQuoteEdit()?.quote ?? null);
 
   const task: CalculatorTask | null = jobEntry
@@ -49,6 +53,15 @@ function App() {
 
   const logJob = () => {
     if (quoteEdit) return;
+    setJobEntry(true);
+    navigate('calculator');
+  };
+
+  const logJobFromQuote = (quote: Quote) => {
+    if (task) return;
+    const ref: QuoteRef = { id: quote.id, name: quote.name, eventDate: quote.eventDate };
+    calculator.current?.startJobFrom(ref, quote.inputs);
+    setJobSource(ref);
     setJobEntry(true);
     navigate('calculator');
   };
@@ -69,7 +82,11 @@ function App() {
             ref={calculator}
             quotes={quotes}
             jobEntry={jobEntry}
-            onLeaveJobEntry={() => setJobEntry(false)}
+            onLeaveJobEntry={() => {
+              setJobEntry(false);
+              setJobSource(null);
+            }}
+            jobSource={jobSource}
             quoteEdit={quoteEdit}
             onLeaveQuoteEdit={() => setQuoteEdit(null)}
           />
@@ -81,6 +98,7 @@ function App() {
               task={task}
               onLogJob={logJob}
               onOpenQuote={openQuote}
+              onLogJobFromQuote={logJobFromQuote}
               onGoToCalculator={() => navigate('calculator')}
             />
           </div>

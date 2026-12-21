@@ -14,7 +14,9 @@
 //                                 ?neon_auth_session_verifier (or ?error= when
 //                                 state.cancelNextSignIn), and sign-out ends it
 //   /db/rest/v1/quotes            GET lists, POST saves (PostgREST shape)
-//   /db/rest/v1/jobs              the same, ordered by job_date
+//   /db/rest/v1/jobs              the same, ordered by job_date; a Job's quote_id
+//                                 must name a Quote, at most once (409), and a
+//                                 Quote with a Job can't be changed or deleted
 //   PATCH/DELETE ?id=eq.<id>      update or remove one row (quotes edit, issue #27)
 import { createServer } from 'node:http';
 
@@ -95,8 +97,14 @@ export async function startFakeNeon() {
           state.failNextPost = false;
           return json(503, { message: 'unavailable' });
         }
+        const sent = JSON.parse(body);
+        // Mirrors 0003: a Job names only an existing Quote, and each Quote at most once.
+        if (name === 'jobs' && sent.quote_id != null) {
+          if (!state.quotes.some((q) => q.id === sent.quote_id)) return json(403, { message: 'row-level security' });
+          if (state.jobs.some((j) => j.quote_id === sent.quote_id)) return json(409, { message: 'duplicate key' });
+        }
         // Mirrors the migrations: the owner comes from the JWT, never the body.
-        const row = { ...JSON.parse(body), id: `${prefix}-${rows.length + 1}`, user_id: FAKE_SUB, created_at: new Date().toISOString() };
+        const row = { ...sent, id: `${prefix}-${rows.length + 1}`, user_id: FAKE_SUB, created_at: new Date().toISOString() };
         rows.push(row);
         return json(201, [row]);
       }
@@ -109,7 +117,9 @@ export async function startFakeNeon() {
           state.failNextWrite = false;
           return json(503, { message: 'unavailable' });
         }
-        const index = rows.findIndex((r) => r.id === id);
+        // Mirrors 0003's freeze: a Quote with a Job is hidden from changes.
+        const frozen = (r) => name === 'quotes' && state.jobs.some((j) => j.quote_id === r.id);
+        const index = rows.findIndex((r) => r.id === id && !frozen(r));
         if (index < 0) return json(200, []);
         if (req.method === 'DELETE') return json(200, rows.splice(index, 1).map((r) => ({ id: r.id })));
         const { user_id: _ignored, id: _id, ...changes } = JSON.parse(body);

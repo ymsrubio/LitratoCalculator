@@ -13,7 +13,8 @@ import { clearState, defaultState, loadState, saveState } from '../lib/persisten
 import type { Quotes } from '../hooks/useQuotes';
 import SaveSheet from './SaveSheet';
 import { QUOTE_EDIT_COPY, QUOTE_SAVE_COPY, quoteEditBanner } from '../lib/quotes';
-import { JOB_ENTRY_BANNER, JOB_SAVE_COPY, localToday } from '../lib/jobs';
+import { JOB_ENTRY_BANNER, JOB_SAVE_COPY, jobFromQuoteBanner, localToday } from '../lib/jobs';
+import { clearJobSource, saveJobSource } from '../lib/job-source';
 import { clearJobEntryBefore, loadJobEntryBefore, saveJobEntryBefore } from '../lib/job-entry';
 import { clearQuoteEdit, loadQuoteEdit, saveQuoteEdit, type QuoteRef } from '../lib/quote-edit';
 
@@ -53,6 +54,8 @@ interface CalculatorProps {
   quotes: Quotes | null;
   jobEntry: boolean;
   onLeaveJobEntry: () => void;
+  /** In Job entry, the Quote the Job is being logged from (issue #29), or null. */
+  jobSource: QuoteRef | null;
   /** The Quote open from Upcoming (issue #27), or null. Never set together with jobEntry. */
   quoteEdit: QuoteRef | null;
   onLeaveQuoteEdit: () => void;
@@ -63,9 +66,11 @@ interface CalculatorProps {
 export interface CalculatorHandle {
   /** Keeps the numbers on screen, then shows the Quote's. */
   openQuote(quote: QuoteRef, inputs: CalculationInputs): void;
+  /** Starts Job entry from a Quote: keeps the numbers on screen, then loads the Quote's (issue #29). */
+  startJobFrom(quote: QuoteRef, inputs: CalculationInputs): void;
 }
 
-function Calculator({ quotes, jobEntry, onLeaveJobEntry, quoteEdit, onLeaveQuoteEdit, ref }: CalculatorProps) {
+function Calculator({ quotes, jobEntry, onLeaveJobEntry, jobSource, quoteEdit, onLeaveQuoteEdit, ref }: CalculatorProps) {
   const appCardRef = useRef<HTMLDivElement>(null);
 
   // Fixed currency symbol (Philippine Peso only)
@@ -302,6 +307,7 @@ function Calculator({ quotes, jobEntry, onLeaveJobEntry, quoteEdit, onLeaveQuote
     const before = beforeJobEntry.current;
     beforeJobEntry.current = null;
     clearJobEntryBefore();
+    clearJobSource();
     if (before) {
       applyInputs(before);
       // Written now rather than on the debounce, so the Job's numbers can't be
@@ -325,9 +331,17 @@ function Calculator({ quotes, jobEntry, onLeaveJobEntry, quoteEdit, onLeaveQuote
       saveQuoteEdit({ quote, before: beforeQuoteEdit.current });
       applyInputs(quoteInputs);
     },
+    startJobFrom(quote: QuoteRef, quoteInputs: CalculationInputs) {
+      // The same copy Job entry keeps, taken before the Quote's numbers land.
+      beforeJobEntry.current ??= latestInputs.current;
+      saveJobEntryBefore(beforeJobEntry.current);
+      saveJobSource(quote);
+      applyInputs(quoteInputs);
+    },
   }));
 
   const editBanner = quoteEdit ? quoteEditBanner(quoteEdit.name, quoteEdit.eventDate) : null;
+  const jobBanner = jobSource ? jobFromQuoteBanner(jobSource.name, jobSource.eventDate) : JOB_ENTRY_BANNER;
 
   /** Ends Quote editing, by Cancel or saved changes, and brings back the earlier numbers. */
   const leaveQuoteEdit = () => {
@@ -1098,11 +1112,11 @@ ${miscText}
       {quotes && jobEntry && (
         <section className="job-entry-banner" aria-labelledby="job-entry-title">
           <div className="job-entry-text">
-            <h2 id="job-entry-title" className="job-entry-title">{JOB_ENTRY_BANNER.title}</h2>
-            <p>{JOB_ENTRY_BANNER.text}</p>
+            <h2 id="job-entry-title" className="job-entry-title">{jobBanner.title}</h2>
+            <p>{jobBanner.text}</p>
           </div>
           <button type="button" className="form-btn-cancel job-entry-cancel" onClick={leaveJobEntry}>
-            {JOB_ENTRY_BANNER.cancel}
+            {jobBanner.cancel}
           </button>
         </section>
       )}
@@ -1544,7 +1558,7 @@ ${miscText}
       <footer className="actions-bar">
         {quotes && jobEntry && (
           <SaveSheet
-            key="job"
+            key={`job-${jobSource?.id ?? 'new'}`}
             sheet="job"
             quotes={quotes}
             copy={JOB_SAVE_COPY}
@@ -1552,8 +1566,10 @@ ${miscText}
             inputs={inputs}
             figures={result}
             formatMoney={formatVal}
-            initialDate={localToday}
-            save={({ name, date }) => quotes.repository.saveJob({ name, jobDate: date, inputs, figures: result })}
+            initialName={jobSource?.name}
+            initialDate={jobSource ? () => jobSource.eventDate : localToday}
+            save={({ name, date }) =>
+              quotes.repository.saveJob({ name, jobDate: date, inputs, figures: result, quoteId: jobSource?.id ?? null })}
             onSaved={(name) => {
               leaveJobEntry();
               triggerToast(JOB_SAVE_COPY.saved(name));

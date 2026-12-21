@@ -29,7 +29,7 @@ export interface StoredQuoteEdit {
   before: CalculationInputs;
 }
 
-function parseQuoteRef(value: unknown): QuoteRef | null {
+export function parseQuoteRef(value: unknown): QuoteRef | null {
   if (typeof value !== 'object' || value === null) return null;
   const { id, name, eventDate } = value as Record<string, unknown>;
   if (typeof id !== 'string' || id === '' || typeof name !== 'string' || name === '') return null;

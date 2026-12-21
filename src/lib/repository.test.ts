@@ -302,7 +302,7 @@ describe('saveJob', () => {
 
     expect(result).toEqual({
       ok: true,
-      value: { id: 'j1', name: 'Reyes debut', jobDate: '2026-12-19', createdAt: row().created_at, inputs, figures },
+      value: { id: 'j1', name: 'Reyes debut', jobDate: '2026-12-19', createdAt: row().created_at, inputs, figures, quoteId: null },
     });
   });
 
@@ -437,5 +437,56 @@ describe('deleteQuote', () => {
     const { repo, calls } = setup(() => json([{ id }]), null);
     expect(await repo.deleteQuote(id)).toEqual({ ok: false, error: { kind: 'signed-out' } });
     expect(calls).toHaveLength(0);
+  });
+});
+
+describe('a Job from a Quote', () => {
+  it('sends the Quote it came from, and reads it back', async () => {
+    const { repo, calls } = setup(() => json([jobRow({ quote_id: 'q-7' })], 201));
+    const result = await repo.saveJob({ ...jobDraft, quoteId: 'q-7' });
+    expect(JSON.parse(calls[0].init.body as string).quote_id).toBe('q-7');
+    expect(result.ok && result.value.quoteId).toBe('q-7');
+  });
+
+  it('skips a Job whose link is not a Quote id', async () => {
+    const { repo } = setup(() => json([jobRow({ quote_id: 42 }), jobRow({ id: 'j2', quote_id: null })]));
+    const result = await repo.listJobs();
+    expect(result.ok && result.value.map((j) => [j.id, j.quoteId])).toEqual([['j2', null]]);
+  });
+});
+
+describe('listUpcomingQuotes', () => {
+  function routed(byPath: Record<string, () => Response>) {
+    const calls: string[] = [];
+    const repo = createRepository({
+      url: URL_BASE,
+      getToken: async () => 'jwt-1',
+      fetch: (async (url: string) => {
+        calls.push(url);
+        const path = url.slice(URL_BASE.length).split('?')[0];
+        return byPath[path]();
+      }) as unknown as typeof fetch,
+    });
+    return { repo, calls };
+  }
+
+  it('leaves out every Quote that has become a Job', async () => {
+    const { repo, calls } = routed({
+      '/quotes': () => json([row({ id: 'q1' }), row({ id: 'q2', name: 'Mall weekend' }), row({ id: 'q3', name: 'Reyes debut' })]),
+      '/jobs': () => json([{ quote_id: 'q2' }, { quote_id: null }, { nope: 1 }]),
+    });
+    const result = await repo.listUpcomingQuotes();
+    expect(result.ok && result.value.map((q) => q.id)).toEqual(['q1', 'q3']);
+    expect(calls).toContain(`${URL_BASE}/jobs?select=quote_id&quote_id=not.is.null`);
+  });
+
+  it('fails as a whole when either read fails, so a logged Quote never reappears', async () => {
+    const offline = () => {
+      throw new TypeError('Failed to fetch');
+    };
+    const { repo } = routed({ '/quotes': () => json([row()]), '/jobs': offline });
+    expect(await repo.listUpcomingQuotes()).toEqual({ ok: false, error: { kind: 'unreachable' } });
+    const second = routed({ '/quotes': () => json({}, 500), '/jobs': () => json([]) });
+    expect(await second.repo.listUpcomingQuotes()).toEqual({ ok: false, error: { kind: 'rejected', status: 500 } });
   });
 });

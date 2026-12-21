@@ -41,6 +41,7 @@ The shipped defaults below are the baseline every journey asserts against. They 
 - [Reopen, change and delete a Quote](./edit-quotes.md) covers opening a Quote from Upcoming, saving changes over it, Cancel and reload keeping the earlier calculation, and deleting after a question.
 - [Carry the calculation through sign-in](./signin-carry.md) covers Save → sign in → back to the same numbers with the sheet open, sign-out keeping them, and a cancelled sign-in.
 - [Log a Job](./jobs.md) covers Log a Job on the Ledger, the Calculator's Job-entry state, Save Job signed in and signed out, and that none of it shows while sign-in is unset.
+- [Log a Job from a Quote](./job-from-quote.md) covers Log as Job on an Upcoming Quote, the prefilled Job entry, the link and freeze, a reload, a Quote logged twice, and that none of it shows while sign-in is unset.
 - [The Ledger's Jobs by month](./ledger.md) covers the Jobs list, monthly profit, a loss row, a Job's breakdown, the empty state, offline, and that none of it shows while sign-in is unset.
 - [Install and offline](./pwa.md) covers the PWA manifest, the service worker, and an offline reload.
 - [Narrow phones](./mobile-320.md) covers layout at 375px and 320px wide.

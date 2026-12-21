@@ -40,3 +40,11 @@ describe('saveErrorText', () => {
     expect(saveErrorText({ kind: 'signed-out' }, 'Job')).toMatch(/Sign in again/);
   });
 });
+
+describe('a Quote that already became a Job', () => {
+  it('says so in plain words', () => {
+    expect(saveErrorText({ kind: 'rejected', status: 409 }, 'Job')).toBe(
+      'That Quote has already been logged as a Job, so this Job was not saved.',
+    );
+  });
+});
