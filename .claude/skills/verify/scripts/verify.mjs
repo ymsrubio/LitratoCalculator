@@ -1343,6 +1343,8 @@ const JOURNEYS = {
 
     // 2. Signed in: two Jobs from Quotes (one worse, one better) and one with none.
     const fake = await fakeNeon();
+    const quoteWrites = () => fake.state.requests.filter((r) => r.path === '/db/rest/v1/quotes' && r.method !== 'GET').length;
+    const quoteWritesBefore = quoteWrites();
     const breakdown = (o) => ({ photoSales: 0, printsCost: 0, staffCost: 0, organizerCut: 0, spaceRentalCost: 0, transportCost: 0, totalMiscCost: 0, totalCustomRevenue: 0, ...o });
     const inputs = (mode) => ({ mode, rentalPrice: 15000, sellingPricePerPrint: 150, printsSoldQty: 200, spaceRentalCost: 4000, commissionRate: 20, printCost: 12, printQty: 100, employeeCost: 500, employeeCount: 2, transportCost: 1000, miscFees: [], revenueItems: [] });
     const figs = (gross, parts) => {
@@ -1409,7 +1411,7 @@ const JOURNEYS = {
     await toLedger(3);
     j.eq((await rowOf('Cruz wedding')).variance, '₱500 better than quoted', "when the Job's figures change, its variance follows");
     j.eq(JSON.stringify(fake.state.quotes[0]), quoteBefore, "the Quote's stored prediction is unchanged");
-    j.eq(fake.state.requests.filter((r) => r.path === '/db/rest/v1/quotes' && r.method !== 'GET').length, 0, 'showing variance never writes to a Quote');
+    j.eq(quoteWrites(), quoteWritesBefore, 'showing variance never writes to a Quote');
 
     // 5. End to end: Log as Job from a Quote, change one figure, and its variance appears.
     fake.state.quotes.push({ id: 'q-santos', user_id: 'verify-user', name: 'Santos reunion', event_date: '2026-12-20', mode: 'package', inputs: inputs('package'), ...figs(15000, { printsCost: 1200, staffCost: 1000, transportCost: 1000 }), created_at: '2026-11-03T00:00:00.000Z' });
