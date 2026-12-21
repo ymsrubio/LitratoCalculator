@@ -2,12 +2,13 @@ import { useEffect, useState } from 'react';
 import { MODE_LABELS } from '../lib/quotes';
 import { formatJobDate, formatMoney, groupJobsByMonth, jobsErrorText, profitClass } from '../lib/ledger';
 import type { Job, Repository, RepositoryError } from '../lib/repository';
+import { effectClass, variancesByJob, type JobVariance } from '../lib/variance';
 import JobDetails from './JobDetails';
 
 type ListState =
   | { status: 'loading' }
   | { status: 'failed'; error: RepositoryError }
-  | { status: 'loaded'; jobs: Job[] };
+  | { status: 'loaded'; jobs: Job[]; variances: Map<string, JobVariance> };
 
 /**
  * The Ledger's Jobs (issue #18): newest first, grouped by the month they
@@ -16,6 +17,12 @@ type ListState =
  * the Ledger opens, so a Job logged a moment ago is already here. Reading
  * needs a connection (ADR-0003), and offline it says so rather than looking
  * empty.
+ *
+ * A Job logged from a Quote also shows its variance (issue #31): how much
+ * better or worse its net profit was than the Quote's stored prediction. The
+ * Quotes are read with the Jobs; if they can't be read, nothing is shown,
+ * because a Job from a Quote without its variance would look like a Job with
+ * no Quote. A Job with no Quote shows no variance at all.
  */
 function LedgerJobs({ repository }: { repository: Repository }) {
   const [state, setState] = useState<ListState>({ status: 'loading' });
@@ -24,9 +31,11 @@ function LedgerJobs({ repository }: { repository: Repository }) {
 
   useEffect(() => {
     let cancelled = false;
-    repository.listJobs().then((result) => {
+    Promise.all([repository.listJobs(), repository.listQuotes()]).then(([jobs, quotes]) => {
       if (cancelled) return;
-      setState(result.ok ? { status: 'loaded', jobs: result.value } : { status: 'failed', error: result.error });
+      if (!jobs.ok) setState({ status: 'failed', error: jobs.error });
+      else if (!quotes.ok) setState({ status: 'failed', error: quotes.error });
+      else setState({ status: 'loaded', jobs: jobs.value, variances: variancesByJob(jobs.value, quotes.value) });
     });
     return () => {
       cancelled = true;
@@ -73,6 +82,7 @@ function LedgerJobs({ repository }: { repository: Repository }) {
               <ul className="ledger-job-list">
                 {month.jobs.map((job) => {
                   const loss = job.figures.netProfit < 0;
+                  const variance = state.variances.get(job.id);
                   return (
                     <li key={job.id} className={`ledger-job ${loss ? 'is-loss-row' : ''}`}>
                       <button
@@ -87,6 +97,11 @@ function LedgerJobs({ repository }: { repository: Repository }) {
                             {formatJobDate(job.jobDate)} · {MODE_LABELS[job.inputs.mode]}
                             {loss && <span className="ledger-loss-tag"> · Loss</span>}
                           </span>
+                          {variance && (
+                            <span className={`ledger-job-variance ${effectClass(variance.effect)}`}>
+                              {variance.words}
+                            </span>
+                          )}
                         </span>
                         <span className={`ledger-job-profit ${profitClass(job.figures.netProfit)}`}>
                           {formatMoney(job.figures.netProfit)}
@@ -101,7 +116,11 @@ function LedgerJobs({ repository }: { repository: Repository }) {
           <p className="upcoming-hint">Tap a Job to see its full breakdown.</p>
         </>
       )}
-      <JobDetails job={open} onClose={() => setOpen(null)} />
+      <JobDetails
+        job={open}
+        variance={open && state.status === 'loaded' ? (state.variances.get(open.id) ?? null) : null}
+        onClose={() => setOpen(null)}
+      />
     </section>
   );
 }

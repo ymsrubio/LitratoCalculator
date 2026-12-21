@@ -2,11 +2,56 @@ import { useEffect, useRef } from 'react';
 import { formatEventDate, MODE_LABELS } from '../lib/quotes';
 import { formatMoney, jobBreakdown, profitClass, type BreakdownLine } from '../lib/ledger';
 import type { Job } from '../lib/repository';
+import { effectClass, type JobVariance } from '../lib/variance';
 
 interface Props {
   /** The Job to show, or null when the sheet is closed. */
   job: Job | null;
+  /** How the Job compares with its Quote, or null when it has no Quote (issue #31). */
+  variance: JobVariance | null;
   onClose: () => void;
+}
+
+/**
+ * The Job against its Quote: predicted, real and the variance, then each line
+ * that came out differently, each saying in words whether it helped or hurt.
+ */
+function Variance({ variance }: { variance: JobVariance }) {
+  return (
+    <section className="job-details-group job-details-variance" aria-labelledby="job-details-variance-title">
+      <h3 id="job-details-variance-title" className="job-details-heading">Compared with the Quote</h3>
+      <p className="job-details-detail">From the Quote “{variance.quoteName}”, as it was saved.</p>
+      <dl className="job-details-figures">
+        <div>
+          <dt>Predicted net profit</dt>
+          <dd className="job-details-predicted">{formatMoney(variance.predicted)}</dd>
+        </div>
+        <div>
+          <dt>Real net profit</dt>
+          <dd className={`job-details-real ${profitClass(variance.actual)}`}>{formatMoney(variance.actual)}</dd>
+        </div>
+      </dl>
+      <p className={`job-details-variance-total ${effectClass(variance.effect)}`}>{variance.words}</p>
+      {variance.lines.length > 0 && (
+        <ul className="job-details-lines job-details-variance-lines">
+          {variance.lines.map((line) => (
+            <li key={line.label} className="job-details-line">
+              <span className="job-details-label">
+                {line.label}
+                <span className="job-details-detail">
+                  Quoted {formatMoney(line.predicted)}, really {formatMoney(line.actual)}
+                </span>
+              </span>
+              <span className={`job-details-amount job-details-effect ${effectClass(line.effect)}`}>
+                {line.words}
+                <span className="job-details-effect-word"> · {line.effect === 'better' ? 'Better' : 'Worse'}</span>
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
 }
 
 function Lines({ title, lines, kind }: { title: string; lines: BreakdownLine[]; kind: 'revenue' | 'expense' }) {
@@ -29,11 +74,12 @@ function Lines({ title, lines, kind }: { title: string; lines: BreakdownLine[]; 
 }
 
 /**
- * One Job's full breakdown (issue #18): its four figures, then every revenue
+ * One Job's full breakdown (issue #18): its four figures, then, for a Job
+ * from a Quote, how it compares with the Quote (issue #31), then every revenue
  * and expense line with the inputs that produced it. Read-only; the Android
  * back button and Escape close it.
  */
-function JobDetails({ job, onClose }: Props) {
+function JobDetails({ job, variance, onClose }: Props) {
   const dialogRef = useRef<HTMLDialogElement>(null);
 
   useEffect(() => {
@@ -79,6 +125,7 @@ function JobDetails({ job, onClose }: Props) {
               <dd>{Math.round(job.figures.profitMargin)}%</dd>
             </div>
           </dl>
+          {variance && <Variance variance={variance} />}
           <Lines title="Revenue" lines={breakdown.revenue} kind="revenue" />
           <Lines title="Expenses" lines={breakdown.expenses} kind="expense" />
           <div className="form-actions-row">

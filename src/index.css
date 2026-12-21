@@ -1550,3 +1550,43 @@ body.is-exporting-active .trash-btn,
 .upcoming-item-log:active {
   background: var(--surface);
 }
+
+/* A Job's variance from its Quote (issue #31). Better or worse is said in
+   words and shown in --profit or --loss, never by colour alone. */
+.ledger-job-variance {
+  font-size: var(--text-sm);
+  font-weight: 700;
+}
+
+.is-same {
+  color: var(--text-muted);
+}
+
+.job-details-variance {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  background: var(--surface);
+  border-radius: 12px;
+}
+
+.job-details-variance .job-details-figures > div {
+  background: var(--surface-card);
+}
+
+.job-details-variance-total {
+  font-size: var(--text-lg);
+  font-weight: 700;
+}
+
+.job-details-effect {
+  flex-shrink: 1;
+  max-width: 55%;
+  text-align: right;
+  font-size: var(--text-sm);
+}
+
+.job-details-effect-word {
+  white-space: nowrap;
+}
