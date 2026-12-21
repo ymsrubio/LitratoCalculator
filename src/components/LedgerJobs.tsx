@@ -4,6 +4,7 @@ import { BUSINESS_COST_COPY as COPY, businessCostDeleteError } from '../lib/busi
 import { MODE_LABELS } from '../lib/quotes';
 import { formatJobDate, formatMoney, groupLedgerByMonth, ledgerErrorText, profitClass } from '../lib/ledger';
 import type { BusinessCost, Job, Repository, RepositoryError } from '../lib/repository';
+import { effectClass, variancesByJob, type JobVariance } from '../lib/variance';
 import BusinessCostSheet from './BusinessCostSheet';
 import ConfirmSheet from './ConfirmSheet';
 import JobDetails from './JobDetails';
@@ -11,7 +12,7 @@ import JobDetails from './JobDetails';
 type ListState =
   | { status: 'loading' }
   | { status: 'failed'; error: RepositoryError }
-  | { status: 'loaded'; jobs: Job[]; costs: BusinessCost[] };
+  | { status: 'loaded'; jobs: Job[]; costs: BusinessCost[]; variances: Map<string, JobVariance> };
 
 type Deleting =
   | { cost: BusinessCost; status: 'asking' | 'deleting' }
@@ -26,6 +27,12 @@ type Deleting =
  * Cost opens it to change or delete. Both lists load each time the Ledger
  * opens, and if either can't load nothing is shown, because a month total
  * without one of them would be wrong. Offline says so (ADR-0003).
+ *
+ * A Job logged from a Quote also shows its variance (issue #31): how much
+ * better or worse its net profit was than the Quote's stored prediction. The
+ * Quotes load with the rest, and if they can't, nothing is shown either,
+ * because a Job from a Quote without its variance would look like a Job with
+ * no Quote. A Job with no Quote shows no variance at all.
  */
 function LedgerJobs({ repository }: { repository: Repository }) {
   const [state, setState] = useState<ListState>({ status: 'loading' });
@@ -38,11 +45,12 @@ function LedgerJobs({ repository }: { repository: Repository }) {
 
   useEffect(() => {
     let cancelled = false;
-    Promise.all([repository.listJobs(), repository.listBusinessCosts()]).then(([jobs, costs]) => {
+    Promise.all([repository.listJobs(), repository.listBusinessCosts(), repository.listQuotes()]).then(([jobs, costs, quotes]) => {
       if (cancelled) return;
       if (!jobs.ok) setState({ status: 'failed', error: jobs.error });
       else if (!costs.ok) setState({ status: 'failed', error: costs.error });
-      else setState({ status: 'loaded', jobs: jobs.value, costs: costs.value });
+      else if (!quotes.ok) setState({ status: 'failed', error: quotes.error });
+      else setState({ status: 'loaded', jobs: jobs.value, costs: costs.value, variances: variancesByJob(jobs.value, quotes.value) });
     });
     return () => {
       cancelled = true;
@@ -155,6 +163,7 @@ function LedgerJobs({ repository }: { repository: Repository }) {
                   }
                   const { job } = entry;
                   const loss = job.figures.netProfit < 0;
+                  const variance = state.variances.get(job.id);
                   return (
                     <li key={job.id} className={`ledger-job ${loss ? 'is-loss-row' : ''}`}>
                       <button
@@ -169,6 +178,11 @@ function LedgerJobs({ repository }: { repository: Repository }) {
                             {formatJobDate(job.jobDate)} · {MODE_LABELS[job.inputs.mode]}
                             {loss && <span className="ledger-loss-tag"> · Loss</span>}
                           </span>
+                          {variance && (
+                            <span className={`ledger-job-variance ${effectClass(variance.effect)}`}>
+                              {variance.words}
+                            </span>
+                          )}
                         </span>
                         <span className={`ledger-job-profit ${profitClass(job.figures.netProfit)}`}>
                           {formatMoney(job.figures.netProfit)}
@@ -183,7 +197,11 @@ function LedgerJobs({ repository }: { repository: Repository }) {
           <p className="upcoming-hint">Tap a Job to see its full breakdown, or a Business Cost to change it.</p>
         </>
       )}
-      <JobDetails job={open} onClose={() => setOpen(null)} />
+      <JobDetails
+        job={open}
+        variance={open && state.status === 'loaded' ? (state.variances.get(open.id) ?? null) : null}
+        onClose={() => setOpen(null)}
+      />
       {editing !== undefined && (
         <BusinessCostSheet
           key={editing?.id ?? 'new'}
