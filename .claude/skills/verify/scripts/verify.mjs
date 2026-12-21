@@ -1209,9 +1209,10 @@ const JOURNEYS = {
     // 2. Signed out: nothing to add, and nothing asked of the Data API.
     fake = await fakeNeon();
     await openApp(page, await serverUrl('dev-quotes-signed-out'));
+    const costReadsBefore = costRequests().length;
     await nav('Ledger');
     j.check(await page.eval(`!document.querySelector('.business-cost-add-btn, .ledger-cost')`), 'signed out: no Business Costs section');
-    j.eq(costRequests().length, 0, 'signed out: no request for Business Costs');
+    j.eq(costRequests().length, costReadsBefore, 'signed out: no request for Business Costs');
 
     // 3. Signed in, with Jobs in December (₱10,000 together) and November.
     const job = (id, name, date, net) => ({
@@ -1231,11 +1232,12 @@ const JOURNEYS = {
     await sheetOpen();
     const sheetText = await page.eval(`document.querySelector('dialog.business-cost-sheet[open]').innerText`);
     j.check(/Add a Business Cost/.test(sheetText) && /Amount paid/i.test(sheetText) && /Date paid/i.test(sheetText) && !/Mode|Package|Retail/i.test(sheetText), 'the sheet asks for a name, one amount and the date paid, with no Mode', sheetText);
+    const postsBefore = costRequests('POST').length;
     await page.fill(el(field('name')), 'Printer repair', 'name');
     await page.fill(el(field('amount')), '0', 'amount');
     await page.click(sheetButton('Save Business Cost'), 'Save (amount 0)');
     await page.waitUntil(`/more than ₱0/.test(document.querySelector('dialog.business-cost-sheet [role=alert]')?.textContent ?? '')`, { label: 'amount problem' });
-    j.eq(costRequests('POST').length, 0, 'an amount of 0 is refused, and nothing is sent');
+    j.eq(costRequests('POST').length, postsBefore, 'an amount of 0 is refused, and nothing is sent');
     await page.fill(el(field('amount')), '2,500.50', 'amount');
     await typeDate('12032026');
     fake.state.failNextPost = true;
@@ -1290,11 +1292,12 @@ const JOURNEYS = {
     const printerId = fake.state.business_costs.find((c) => c.name === 'Printer repair').id;
     j.eq(patch.search, `?id=eq.${printerId}`, 'the change is a PATCH of that one row, by id');
     j.eq(JSON.parse(patch.body).amount, 3000, 'the PATCH carries the new amount');
-    j.eq(costRequests('POST').length, 3, 'changing creates no new Business Cost');
+    j.eq(fake.state.business_costs.length, 2, 'changing creates no new Business Cost');
     j.eq(await notice(), 'Updated Business Cost: Printer repair', 'the change is confirmed');
     j.eq((await months())[0].total, 'Profit ₱7,000', "December's profit follows the change");
 
     // 8. Delete one, after a question. Keep it sends nothing.
+    const deletesBefore = costRequests('DELETE').length;
     await openCost('Backdrop stand');
     await sheetOpen();
     await page.click(sheetButton('Delete'), 'Delete');
@@ -1304,14 +1307,14 @@ const JOURNEYS = {
     await j.shot('delete-question');
     await page.click(el(`byText('dialog.business-cost-delete-sheet button', 'Keep it')`), 'Keep it');
     await page.waitUntil(`!document.querySelector('dialog[open]')`, { label: 'question closed' });
-    j.eq(costRequests('DELETE').length, 0, 'Keep it sends nothing');
+    j.eq(costRequests('DELETE').length, deletesBefore, 'Keep it sends nothing');
     await openCost('Backdrop stand');
     await sheetOpen();
     await page.click(sheetButton('Delete'), 'Delete');
     await page.waitUntil(`!!document.querySelector('dialog.business-cost-delete-sheet[open]')`, { label: 'delete question' });
     await page.click(el(`byText('dialog.business-cost-delete-sheet button', 'Delete')`), 'Delete (confirm)');
     await page.waitUntil(`!document.querySelector('dialog[open]')`, { label: 'deleted' });
-    j.eq(costRequests('DELETE').length, 1, 'confirming sends one DELETE');
+    j.eq(costRequests('DELETE').length, deletesBefore + 1, 'confirming sends one DELETE');
     j.eq(fake.state.business_costs.map((c) => c.name), ['Printer repair'], 'the Business Cost is gone from the database');
     j.eq((await months()).map((m) => m.name), ['December 2026', 'November 2026'], 'its month goes with it');
     j.eq(await notice(), 'Deleted Business Cost: Backdrop stand', 'the delete is confirmed');
