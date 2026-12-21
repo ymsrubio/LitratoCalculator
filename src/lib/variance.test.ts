@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { calculate, type CalculationBreakdown, type CalculationResult } from './calculate';
 import { defaultState } from './persistence';
 import { toIsoDate, type Job, type Quote } from './repository';
-import { effectClass, jobVariance, variancesByJob } from './variance';
+import { effectClass, jobsMissingQuote, jobVariance, variancesByJob } from './variance';
 
 const inputs = defaultState();
 const zero: CalculationBreakdown = {
@@ -102,5 +102,14 @@ describe('variancesByJob', () => {
     const map = variancesByJob(jobs, [quote('q1', figures(15000)), quote('q9', figures(1))]);
     expect([...map.keys()]).toEqual(['j1']);
     expect(map.get('j1')?.difference).toBe(1000);
+  });
+});
+
+describe('jobsMissingQuote', () => {
+  it('names only the Jobs whose Quote is not among those read, never a Job with no Quote', () => {
+    const jobs = [job('j1', 'q1', figures(16000)), job('j2', 'q-gone', figures(9000)), job('j3', null, figures(5000))];
+    const missing = jobsMissingQuote(jobs, [quote('q1', figures(15000))]);
+    expect([...missing]).toEqual(['j2']);
+    expect(variancesByJob(jobs, [quote('q1', figures(15000))]).has('j2')).toBe(false);
   });
 });

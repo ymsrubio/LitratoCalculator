@@ -120,6 +120,21 @@ export function variancesByJob(jobs: readonly Job[], quotes: readonly Quote[]): 
   return variances;
 }
 
+/** What a Job from a Quote shows when its Quote couldn't be read, instead of looking like a Job with no Quote. */
+export const QUOTE_NOT_AVAILABLE = 'Quote not available';
+export const QUOTE_NOT_AVAILABLE_TEXT =
+  "This Job came from a Quote, but that Quote couldn't be read just now, so there's no comparison to show.";
+
+/**
+ * The ids of Jobs that name a Quote missing from `quotes`. The database keeps
+ * that Quote (0003's FK), so this only happens if its row couldn't be read;
+ * those Jobs say so rather than look like Jobs with no Quote.
+ */
+export function jobsMissingQuote(jobs: readonly Job[], quotes: readonly Quote[]): Set<string> {
+  const ids = new Set(quotes.map((quote) => quote.id));
+  return new Set(jobs.filter((job) => job.quoteId !== null && !ids.has(job.quoteId)).map((job) => job.id));
+}
+
 /** The style for an effect: `--profit` when it helped, `--loss` when it hurt. */
 export const effectClass = (effect: Effect) =>
   effect === 'better' ? 'is-profit' : effect === 'worse' ? 'is-loss' : 'is-same';

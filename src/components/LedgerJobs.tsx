@@ -5,7 +5,7 @@ import { MODE_LABELS } from '../lib/quotes';
 import { jobDeleteErrorText, jobDeleteQuestion } from '../lib/jobs';
 import { formatJobDate, formatMoney, groupLedgerByMonth, ledgerErrorText, profitClass } from '../lib/ledger';
 import type { BusinessCost, Job, Repository, RepositoryError } from '../lib/repository';
-import { effectClass, variancesByJob, type JobVariance } from '../lib/variance';
+import { effectClass, jobsMissingQuote, QUOTE_NOT_AVAILABLE, variancesByJob, type JobVariance } from '../lib/variance';
 import BusinessCostSheet from './BusinessCostSheet';
 import ConfirmSheet from './ConfirmSheet';
 import JobDetails from './JobDetails';
@@ -13,7 +13,7 @@ import JobDetails from './JobDetails';
 type ListState =
   | { status: 'loading' }
   | { status: 'failed'; error: RepositoryError }
-  | { status: 'loaded'; jobs: Job[]; costs: BusinessCost[]; variances: Map<string, JobVariance> };
+  | { status: 'loaded'; jobs: Job[]; costs: BusinessCost[]; variances: Map<string, JobVariance>; quoteMissing: Set<string> };
 
 type Deleting =
   | { cost: BusinessCost; status: 'asking' | 'deleting' }
@@ -48,7 +48,8 @@ interface Props {
  * better or worse its net profit was than the Quote's stored prediction. The
  * Quotes load with the rest, and if they can't, nothing is shown either,
  * because a Job from a Quote without its variance would look like a Job with
- * no Quote. A Job with no Quote shows no variance at all.
+ * no Quote. A Job with no Quote shows no variance at all, and a Job whose
+ * Quote couldn't be read says `Quote not available`.
  *
  * A Job's breakdown offers Change, which opens it in the Calculator, and
  * Delete, which asks first (issue #19). A deleted Job leaves the list at once,
@@ -71,7 +72,15 @@ function LedgerJobs({ repository, onOpenJob, blocked, onBlocked, onJobDeleted }:
       if (!jobs.ok) setState({ status: 'failed', error: jobs.error });
       else if (!costs.ok) setState({ status: 'failed', error: costs.error });
       else if (!quotes.ok) setState({ status: 'failed', error: quotes.error });
-      else setState({ status: 'loaded', jobs: jobs.value, costs: costs.value, variances: variancesByJob(jobs.value, quotes.value) });
+      else {
+        setState({
+          status: 'loaded',
+          jobs: jobs.value,
+          costs: costs.value,
+          variances: variancesByJob(jobs.value, quotes.value),
+          quoteMissing: jobsMissingQuote(jobs.value, quotes.value),
+        });
+      }
     });
     return () => {
       cancelled = true;
@@ -230,6 +239,9 @@ function LedgerJobs({ repository, onOpenJob, blocked, onBlocked, onJobDeleted }:
                               {variance.words}
                             </span>
                           )}
+                          {state.quoteMissing.has(job.id) && (
+                            <span className="ledger-job-variance is-same ledger-job-quote-missing">{QUOTE_NOT_AVAILABLE}</span>
+                          )}
                         </span>
                         <span className={`ledger-job-profit ${profitClass(job.figures.netProfit)}`}>
                           {formatMoney(job.figures.netProfit)}
@@ -247,6 +259,7 @@ function LedgerJobs({ repository, onOpenJob, blocked, onBlocked, onJobDeleted }:
       <JobDetails
         job={open}
         variance={open && state.status === 'loaded' ? (state.variances.get(open.id) ?? null) : null}
+        quoteMissing={open !== null && state.status === 'loaded' && state.quoteMissing.has(open.id)}
         onClose={() => setOpen(null)}
         onChange={changeJob}
         onDelete={(job) => {

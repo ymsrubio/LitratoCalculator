@@ -3,13 +3,15 @@ import { Pencil, Trash2 } from 'lucide-react';
 import { formatEventDate, MODE_LABELS } from '../lib/quotes';
 import { formatMoney, jobBreakdown, profitClass, type BreakdownLine } from '../lib/ledger';
 import type { Job } from '../lib/repository';
-import { effectClass, type JobVariance } from '../lib/variance';
+import { effectClass, QUOTE_NOT_AVAILABLE, QUOTE_NOT_AVAILABLE_TEXT, type JobVariance } from '../lib/variance';
 
 interface Props {
   /** The Job to show, or null when the sheet is closed. */
   job: Job | null;
   /** How the Job compares with its Quote, or null when it has no Quote (issue #31). */
   variance: JobVariance | null;
+  /** True when the Job names a Quote that couldn't be read (never confused with having none). */
+  quoteMissing: boolean;
   onClose: () => void;
   /** Opens the Job in the Calculator to correct it (issue #19). */
   onChange: (job: Job) => void;
@@ -85,7 +87,7 @@ function Lines({ title, lines, kind }: { title: string; lines: BreakdownLine[]; 
  * Calculator and Delete asks first (issue #19); the Android back button and
  * Escape close it.
  */
-function JobDetails({ job, variance, onClose, onChange, onDelete }: Props) {
+function JobDetails({ job, variance, quoteMissing, onClose, onChange, onDelete }: Props) {
   const dialogRef = useRef<HTMLDialogElement>(null);
 
   useEffect(() => {
@@ -132,6 +134,12 @@ function JobDetails({ job, variance, onClose, onChange, onDelete }: Props) {
             </div>
           </dl>
           {variance && <Variance variance={variance} />}
+          {quoteMissing && (
+            <section className="job-details-group job-details-variance job-details-quote-missing">
+              <h3 className="job-details-heading">{QUOTE_NOT_AVAILABLE}</h3>
+              <p className="job-details-detail">{QUOTE_NOT_AVAILABLE_TEXT}</p>
+            </section>
+          )}
           <Lines title="Revenue" lines={breakdown.revenue} kind="revenue" />
           <Lines title="Expenses" lines={breakdown.expenses} kind="expense" />
           <div className="job-details-manage">

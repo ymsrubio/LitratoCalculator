@@ -1553,6 +1553,8 @@ const JOURNEYS = {
     let listed = await months();
     j.eq(listed.map((m) => [m.name, m.total]), [['December 2026', 'Profit ₱38,800'], ['November 2026', 'Profit ₱5,000']], 'the Ledger starts with two months');
     j.eq(await upcomingNames(), [], 'the Quote behind a Job is not in Upcoming');
+    const varianceOf = (name) => page.eval(`[...document.querySelectorAll('.ledger-job')].find((r) => r.querySelector('.ledger-job-name').textContent.trim() === ${JSON.stringify(name)})?.querySelector('.ledger-job-variance')?.textContent.trim() ?? null`);
+    j.eq(await varianceOf('Cruz wedding'), '₱5,400 better than quoted', 'the Job from a Quote shows its variance before the edit');
 
     // 3. The breakdown offers Change and Delete; Change opens the Job in its own Mode, every input back.
     await openJob('Cruz wedding');
@@ -1605,6 +1607,8 @@ const JOURNEYS = {
       ['December 2026', 'Profit ₱11,800', ['Mall weekend']],
       ['November 2026', 'Profit ₱31,500', ['Cruz wedding', 'Santos reunion']],
     ], 'the Job moved to November, and both months re-total');
+    j.eq(await varianceOf('Cruz wedding'), '₱4,900 better than quoted', "the edit moves the Job's variance, against the same stored Quote");
+    j.eq(await varianceOf('Mall weekend'), null, 'a Job with no Quote still shows no variance');
     await j.shot('ledger-after-edit');
 
     // 7. Cancel puts the earlier numbers back and saves nothing.
@@ -1819,6 +1823,20 @@ const JOURNEYS = {
     await toLedger(4);
     j.eq((await rowOf('Santos reunion')).variance, '₱1,000 better than quoted', 'a Job just logged from a Quote shows its variance');
     await j.shot('logged-from-quote');
+
+    // 6. A Job naming a Quote that can't be read says so, rather than look like a Job with no Quote.
+    const santos = fake.state.jobs.find((x) => x.name === 'Santos reunion');
+    fake.state.quotes = fake.state.quotes.filter((q) => q.id !== santos.quote_id);
+    await page.reload();
+    await toLedger(4);
+    const unread = await rowOf('Santos reunion');
+    j.eq(unread.variance, 'Quote not available', 'a Job whose Quote is missing says Quote not available on its row');
+    j.check(!/than quoted/.test(unread.text), 'and shows no variance', unread.text);
+    j.eq((await rowOf('Mall weekend')).variance, null, 'a Job with no Quote still shows nothing');
+    const unreadDetails = await openJob('Santos reunion');
+    j.check(/Quote not available/i.test(unreadDetails) && /couldn't be read/.test(unreadDetails) && !/Compared with the Quote/i.test(unreadDetails), 'its breakdown says the Quote could not be read, with no comparison', unreadDetails);
+    await j.shot('quote-not-available');
+    await closeJob();
   },
 
   async provisioning(j) {

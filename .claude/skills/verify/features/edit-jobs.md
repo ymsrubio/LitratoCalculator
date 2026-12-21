@@ -7,7 +7,7 @@ Signed in, a Job's breakdown on the Ledger offers `Change this Job` and `Delete 
 - `edit-jobs-unconfigured`: with sign-in unset, there is no way to change or delete a Job.
 - `edit-jobs-open`: Change restores the Mode, every input and custom row, shows `NET PROFIT` with no break-even, and `Save changes` takes Save as Quote's place.
 - `edit-jobs-save`: the sheet starts from the Job's name and date; a failed save keeps the Job open; a save PATCHes `?id=eq.<id>` with no `quote_id`, `user_id` or `id`, keeps the Quote link, and leaves the Quote untouched.
-- `edit-jobs-totals`: after a save, the row and both months' profit follow, including a Job moved to another month.
+- `edit-jobs-totals`: after a save, the row, both months' profit and the Job's variance against its stored Quote follow, including a Job moved to another month.
 - `edit-jobs-cancel`: Cancel puts the earlier calculation back and sends nothing.
 - `edit-jobs-reload`: a reload keeps the same Job open with its changes.
 - `edit-jobs-busy`: while a Job is open, changing another Job or Log a Job explains what is in the way instead of replacing it.

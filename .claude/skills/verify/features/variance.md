@@ -9,6 +9,7 @@ Signed in, a Job logged from a Quote shows its variance on its Ledger row: how m
 - `variance-breakdown`: the breakdown shows the Quote's STORED net profit (the seeded Quote's inputs would compute something else today), the Job's net profit, the variance, and only the lines that differed, each with `Quoted ₱…, really ₱…` and `· Better` or `· Worse`. A Job with no Quote has no comparison.
 - `variance-follows`: when the Job's stored figures change, its variance follows after a reload; the Quote's row is unchanged, and showing variance never writes to a Quote.
 - `variance-logged`: a Job just logged from a Quote through `Log as Job`, with one figure changed, shows its variance on the Ledger.
+- `variance-quote-missing`: a Job naming a Quote that couldn't be read says `Quote not available` on its row and in its breakdown, with no variance, never looking like a Job with no Quote (`jobsMissingQuote`).
 - `variance-320`: the breakdown with its comparison and the Ledger fit 320px.
 
 ## How to get to it (user POV)
