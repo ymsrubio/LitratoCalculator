@@ -125,6 +125,8 @@ const DEV_VARIANTS = {
   // The quotes journey runs the real SDK and app against fake-neon.mjs.
   'dev-quotes-signed-out': async () => ({ VITE_NEON_AUTH_URL: `${(await fakeNeon()).base}/signed-out/auth`, VITE_NEON_DATA_API_URL: `${(await fakeNeon()).base}/db` }),
   'dev-quotes-signed-in': async () => ({ VITE_NEON_AUTH_URL: `${(await fakeNeon()).base}/signed-in/auth`, VITE_NEON_DATA_API_URL: `${(await fakeNeon()).base}/db` }),
+  // A session that changes, for the sign-in round trip (issue #20).
+  'dev-session': async () => ({ VITE_NEON_AUTH_URL: `${(await fakeNeon()).base}/session/auth`, VITE_NEON_DATA_API_URL: `${(await fakeNeon()).base}/db` }),
   'dev-quotes-no-data-api': async () => ({ VITE_NEON_AUTH_URL: `${(await fakeNeon()).base}/signed-in/auth`, VITE_NEON_DATA_API_URL: '' }),
 };
 let fakeNeonServer;
@@ -953,6 +955,107 @@ const JOURNEYS = {
     j.check(sheet.left >= 0 && sheet.right <= 320, '320px: the delete question fits the screen', sheet);
     await page.click(sheetButton('Keep it'), 'Keep it');
     await j.shot('320-upcoming');
+  },
+
+  async 'signin-carry'(j) {
+    const { page } = j;
+    const nav = (label) => page.click(el(`byText('nav.bottom-nav .bottom-nav-item', ${JSON.stringify(label)})`), `nav ${label}`);
+    const sheetText = () => page.eval(`document.querySelector('dialog.quote-sheet[open]')?.innerText ?? ''`);
+    const sheetButton = (text) => el(`byText('dialog.quote-sheet[open] button', ${JSON.stringify(text)})`);
+    const draft = () => page.eval(`localStorage.getItem('litrato-calculator:calculator-state:v1')`);
+    const resumeMark = () => page.eval(`sessionStorage.getItem('litrato-calculator:save-resume:v1')`);
+    const accountText = () => page.eval(`document.querySelector('.placeholder-screen')?.innerText ?? ''`);
+    const hasCard = (name) => page.eval(el(`!!card(${JSON.stringify(name)})`));
+    const activeNav = () => page.eval(`document.querySelector('nav.bottom-nav [aria-current=page]')?.textContent.trim() ?? ''`);
+    const typeDate = async (mmddyyyy) => {
+      await page.eval(`document.querySelector('dialog.quote-sheet input[type=date]').focus()`);
+      for (const ch of mmddyyyy) {
+        await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: ch, text: ch, unmodifiedText: ch });
+        await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: ch });
+      }
+    };
+
+    // 1. Sign-in unset: nothing to sign in to from the Calculator.
+    await openApp(page, await serverUrl('dev-auth-unconfigured'));
+    j.check(await page.eval(`!document.querySelector('.save-record-btn, dialog.quote-sheet')`), 'unconfigured: no Save button or sign-in sheet in the Calculator');
+
+    // 2. Signed out, a Retail calculation with a custom row, and Save tapped
+    //    straight away, before the autosave debounce has fired.
+    const fake = await fakeNeon();
+    fake.state.session = false;
+    fake.state.quotes = [];
+    const url = await serverUrl('dev-session');
+    await openApp(page, url);
+    await page.waitUntil(`!document.querySelector('.save-quote-btn')?.disabled`, { label: 'Save enabled once signed out is known' });
+    await switchMode(page, 'retail');
+    await addRow(page, 'misc', { name: 'Lights rental', flat: 800 });
+    const before = await readouts(page);
+    await page.click(el(`document.querySelector('.save-quote-btn')`), 'Save as Quote (signed out)');
+    await page.waitUntil(`!!document.querySelector('dialog.quote-sheet[open]')`, { label: 'sign-in sheet open' });
+    const offer = await sheetText();
+    j.check(/Sign in to save Quotes/.test(offer) && /come straight back here/.test(offer), 'signed out: Save offers sign-in and says the user comes back to save', offer);
+    await j.shot('signed-out-offer');
+
+    // 3. Sign in: Google (the stand-in) signs in and sends the browser back.
+    await page.click(sheetButton('Sign in with Google'), 'Sign in with Google');
+    await page.waitUntil(`!!document.querySelector('dialog.quote-sheet[open] form')`, { timeoutMs: 20000, label: 'back signed in with the save form open' });
+    const social = fake.state.requests.filter((r) => r.path === '/session/auth/sign-in/social').at(-1);
+    j.eq(JSON.parse(social.body).callbackURL, `${url}#/calculator`, 'Google is told to send the user back to the Calculator');
+    j.eq(await page.eval('location.hash'), '#/calculator', 'back on the Calculator, not a default screen');
+    j.eq(await activeNav(), 'Calculator', 'the bottom bar shows the Calculator');
+    await page.waitUntil(`!location.search.includes('neon_auth_session_verifier')`, { label: "Neon's verifier is cleared from the address" });
+    const after = await readouts(page);
+    j.eq(after, before, 'the numbers and Mode are exactly as before signing in');
+    j.check(await hasCard('Lights rental'), 'the custom row survived the round trip');
+    const sheet = await sheetText();
+    j.check(/Retail Booth/.test(sheet) && sheet.includes(`₱${before.net.toLocaleString('en-US')}`), 'the reopened sheet saves this same calculation (Mode and profit)', sheet);
+    j.eq(await resumeMark(), null, 'the reopen request is used up');
+    await j.shot('back-signed-in-sheet');
+
+    // 4. Carry on saving it as a Quote.
+    await page.fill(el(`document.querySelector('dialog.quote-sheet input[name=record-name]')`), 'Santos reunion', 'Quote name');
+    await typeDate('06202027');
+    await page.click(sheetButton('Save Quote'), 'Save Quote');
+    await waitToast(page, 'Saved Quote: Santos reunion');
+    j.eq(fake.state.quotes.length, 1, 'one Quote saved');
+    const saved = fake.state.quotes[0];
+    j.eq([saved.mode, saved.net_profit, saved.inputs.miscFees.some((r) => r.name === 'Lights rental')], ['retail', before.net, true], 'the Quote holds the carried calculation, custom row included');
+    const draftSignedIn = await draft();
+
+    // 5. Sign out: the page doesn't reload and the numbers stay.
+    await page.eval('window.__samePage = true');
+    await nav('Account');
+    await page.click(el(`byText('.account-button', 'Sign out')`), 'Sign out');
+    await page.waitUntil(`/Sign in to keep your work/.test(document.querySelector('.placeholder-screen')?.innerText ?? '')`, { label: 'signed out' });
+    await nav('Calculator');
+    j.check(await page.eval('window.__samePage === true'), 'signing out does not reload the page');
+    j.eq(await readouts(page), before, 'signing out keeps the calculation on screen');
+    j.check(await hasCard('Lights rental'), 'signing out keeps the custom row');
+    j.eq(await draft(), draftSignedIn, 'signing out leaves the on-device draft alone');
+    await page.reload();
+    await page.waitUntil(el(`visible(document.querySelector('.profit-main-value'))`), { label: 'reloaded' });
+    j.eq(await readouts(page), before, 'after a reload signed out, the draft still holds the numbers');
+
+    // 6. A cancelled sign-in from Save: no sheet pops up, and a later sign-in
+    //    from the Account screen doesn't open one either.
+    await page.waitUntil(`!document.querySelector('.save-quote-btn')?.disabled`, { label: 'Save enabled (signed out)' });
+    fake.state.cancelNextSignIn = true;
+    await page.click(el(`document.querySelector('.save-quote-btn')`), 'Save as Quote (signed out again)');
+    await page.waitUntil(`!!document.querySelector('dialog.quote-sheet[open]')`, { label: 'sign-in sheet open' });
+    await page.click(sheetButton('Sign in with Google'), 'Sign in with Google (cancelled)');
+    await page.waitUntil(`document.readyState === 'complete' && !location.search.includes('error') && !document.querySelector('.save-quote-btn')?.disabled && !!document.querySelector('.save-quote-btn')`, { timeoutMs: 20000, label: 'back after the cancelled sign-in' });
+    j.check(await page.eval(`!document.querySelector('dialog[open]')`), 'a cancelled sign-in does not reopen the sheet');
+    j.eq(await resumeMark(), null, 'a cancelled sign-in forgets the reopen request');
+    j.eq(await readouts(page), before, 'a cancelled sign-in keeps the numbers');
+    await nav('Account');
+    j.check(/didn't finish|couldn't|not signed in|try again/i.test(await accountText()), 'the Account screen says the sign-in did not finish', await accountText());
+    await page.click(el(`byText('.account-button', 'Sign in with Google')`), 'Sign in from Account');
+    await page.waitUntil(`/You're signed in/.test(document.querySelector('.placeholder-screen')?.innerText ?? '')`, { timeoutMs: 20000, label: 'signed in from Account' });
+    j.eq(await page.eval('location.hash'), '#/account', 'a sign-in from Account returns to Account');
+    j.check(await page.eval(`!document.querySelector('dialog[open]')`), 'a sign-in from Account opens no Save sheet');
+    await nav('Calculator');
+    j.eq(await readouts(page), before, 'signing in again does not replace the draft on screen');
+    await j.shot('signed-in-again');
   },
 
   async ledger(j) {

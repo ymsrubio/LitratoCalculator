@@ -7,6 +7,12 @@
 // Paths:
 //   /signed-in/auth/get-session   a session with a JWT (set-auth-jwt header)
 //   /signed-out/auth/get-session  no session
+//   /session/auth/...             a session that changes (issue #20): get-session
+//                                 answers from state.session, sign-in/social sends
+//                                 the browser to /session/google, which signs in and
+//                                 returns to the callbackURL with Neon's
+//                                 ?neon_auth_session_verifier (or ?error= when
+//                                 state.cancelNextSignIn), and sign-out ends it
 //   /db/rest/v1/quotes            GET lists, POST saves (PostgREST shape)
 //   /db/rest/v1/jobs              the same, ordered by job_date
 //   PATCH/DELETE ?id=eq.<id>      update or remove one row (quotes edit, issue #27)
@@ -18,7 +24,8 @@ export const FAKE_SUB = 'verify-user';
 export const FAKE_JWT = `${b64url({ alg: 'EdDSA', typ: 'JWT' })}.${b64url({ sub: FAKE_SUB, exp: Math.floor(Date.now() / 1000) + 3600 })}.c2ln`;
 
 export async function startFakeNeon() {
-  const state = { quotes: [], jobs: [], requests: [], failNextPost: false, failNextWrite: false };
+  let base;
+  const state = { quotes: [], jobs: [], requests: [], failNextPost: false, failNextWrite: false, session: false, cancelNextSignIn: false };
 
   const server = createServer(async (req, res) => {
     const origin = req.headers.origin ?? '*';
@@ -38,7 +45,7 @@ export async function startFakeNeon() {
       res.writeHead(status, { 'Content-Type': 'application/json', ...headers }).end(JSON.stringify(value));
 
     if (url.pathname === '/signed-out/auth/get-session') return json(200, null);
-    if (url.pathname === '/signed-in/auth/get-session') {
+    const signedIn = () => {
       const now = new Date();
       return json(200, {
         session: {
@@ -51,6 +58,28 @@ export async function startFakeNeon() {
           createdAt: now.toISOString(), updatedAt: now.toISOString(),
         },
       }, { 'set-auth-jwt': FAKE_JWT });
+    };
+    if (url.pathname === '/signed-in/auth/get-session') return signedIn();
+    if (url.pathname === '/session/auth/get-session') return state.session ? signedIn() : json(200, null);
+    if (url.pathname === '/session/auth/sign-in/social' && req.method === 'POST') {
+      const { callbackURL } = JSON.parse(body);
+      return json(200, { url: `${base}/session/google?callback=${encodeURIComponent(callbackURL)}`, redirect: true });
+    }
+    if (url.pathname === '/session/google') {
+      const back = new URL(url.searchParams.get('callback'));
+      if (state.cancelNextSignIn) {
+        // What Better Auth does when the user backs out of Google's page.
+        state.cancelNextSignIn = false;
+        back.searchParams.set('error', 'access_denied');
+        return res.writeHead(302, { Location: back.toString() }).end();
+      }
+      state.session = true;
+      back.searchParams.set('neon_auth_session_verifier', 'fake-verifier');
+      return res.writeHead(302, { Location: back.toString() }).end();
+    }
+    if (url.pathname === '/session/auth/sign-out' && req.method === 'POST') {
+      state.session = false;
+      return json(200, { success: true });
     }
     const table = { '/db/rest/v1/quotes': ['quotes', 'event_date', 'q'], '/db/rest/v1/jobs': ['jobs', 'job_date', 'j'] }[url.pathname];
     if (table) {
@@ -92,6 +121,6 @@ export async function startFakeNeon() {
   });
 
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const base = `http://127.0.0.1:${server.address().port}`;
+  base = `http://127.0.0.1:${server.address().port}`;
   return { base, state, close: () => new Promise((resolve) => server.close(resolve)) };
 }
